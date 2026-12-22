@@ -22,7 +22,29 @@ package final class PTPGrandmaster {
         var announcements = 0
         var delayRequests = 0
         var peerDelayRequests = 0
+
+        /// When the peer last announced a clock other than this one, on the system's uptime.
+        var rivalAnnouncedAt: TimeInterval?
+
+        /// Delay_Req messages since then, or since the peer was registered.
+        var delayRequestsSinceRival = 0
     }
+
+    /// What a peer's own messages say about whose clock it runs on.
+    enum Standing: Equatable {
+        /// Nothing has come from it. Some receivers follow without ever sending (F-085).
+        case silent
+        /// It sends PTP and nothing yet shows that it follows this clock.
+        case undecided
+        /// It asks this clock for its delay and no longer announces another one.
+        case following
+    }
+
+    /// Announce goes out once a second (F-011), so a longer pause means it has stopped.
+    static let rivalSilence: TimeInterval = 1.5
+
+    /// Enough that one stray request is not taken for a follower.
+    static let followingRequests = 3
 
     struct Ports {
         let event: UInt16
@@ -93,6 +115,24 @@ package final class PTPGrandmaster {
         state.lock()
         defer { state.unlock() }
         return observations[address]
+    }
+
+    /**
+     Whether a peer has taken this clock on.
+
+     Read from what the losing receiver of a master election was seen to do: it
+     stops announcing and sends Delay_Req to the clock it follows (F-011). Every
+     receiver that played in a group from this sender sent those requests
+     (F-125, F-126 and F-137). Pdelay_Req says nothing, since a port sends it
+     whichever clock it follows.
+     */
+    func standing(of address: String) -> Standing {
+        guard let seen = observation(for: address),
+              seen.announcements + seen.delayRequests + seen.peerDelayRequests > 0
+        else { return .silent }
+        if let rival = seen.rivalAnnouncedAt,
+           ProcessInfo.processInfo.systemUptime - rival < Self.rivalSilence { return .undecided }
+        return seen.delayRequestsSinceRival >= Self.followingRequests ? .following : .undecided
     }
 
     /// A reading on the clock this sender announces to every member.
@@ -191,6 +231,10 @@ package final class PTPGrandmaster {
                 state.lock()
                 observations[peer]?.grandmasterClockID = announcement.grandmasterClockID
                 observations[peer]?.announcements += 1
+                if announcement.grandmasterClockID != clockID {
+                    observations[peer]?.rivalAnnouncedAt = ProcessInfo.processInfo.systemUptime
+                    observations[peer]?.delayRequestsSinceRival = 0
+                }
                 state.unlock()
                 continue
             }
@@ -202,6 +246,7 @@ package final class PTPGrandmaster {
             case .delay:
                 state.lock()
                 observations[peer]?.delayRequests += 1
+                observations[peer]?.delayRequestsSinceRival += 1
                 state.unlock()
                 send(PTPWire.delayResponse(clockID: clockID, sequence: request.sequence,
                                            receivedAt: receivedAt,

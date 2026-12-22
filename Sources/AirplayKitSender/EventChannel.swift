@@ -92,7 +92,8 @@ package final class EventChannel {
         }
     }
 
-    private var running: Bool {
+    /// Whether the channel is still answering what the receiver pushes.
+    var running: Bool {
         lock.lock()
         defer { lock.unlock() }
 

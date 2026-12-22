@@ -13,6 +13,7 @@ package enum GroupFailure: Error, Equatable {
     case receiverNotInGroup
     case volumeUnavailable
     case groupEnded
+    case memberFellBehind
 }
 
 package final class AirPlayGroupSender {
@@ -28,15 +29,49 @@ package final class AirPlayGroupSender {
         }
     }
 
+    /**
+     How long a receiver is given to take on the sender's clock.
+
+     All counted from the moment it was told its peers.
+     */
+    struct Patience {
+        /// The shortest wait measured to work, for a joining Sonos (F-127 and F-129).
+        var minimum: TimeInterval = 3
+        /// For a receiver that sends no PTP at all, which some never do (F-085).
+        var silent: TimeInterval = 5
+        /// For one that sends PTP without following. It is tried anyway after this.
+        var clock: TimeInterval = 10
+        /// How long a refused anchor is asked for again.
+        var anchor: TimeInterval = 15
+        /// The pause between two such attempts.
+        var retry: TimeInterval = 0.5
+    }
+
+    private let patience: Patience
+    private let heldLimit: Int
     private let timing: Session.Timing
     private let clock: PTPGrandmaster
     private let ring = SampleRing(capacity: AirPlaySender.ringFrames * ALACFrame.channelCount)
     private let senderName: String
     private let volumeMemory: ReceiverVolumeMemory?
+
+    /// Guards the fields below. Never held across a request to a receiver.
     private let state = NSLock()
+
+    /// Held for a whole membership change, so two never talk to the receivers at
+    /// once. The pump never takes it. Taken before `state` where both are needed.
     private let changes = NSLock()
     private var members: [GroupMember] = []
+
+    /// Whether ``add(_:)`` is running, during which an emptied group is not over yet.
+    private var joining = false
+
+    /// The receiver whose anchor is being placed. It is already given audio, to hold.
+    private var joiner: GroupMember?
     private var timeline: GroupTimeline?
+
+    /// Moves with every new timeline, so a join can tell that its anchor went stale.
+    private var timelineRevision = 0
     private var nextFrame: UInt64 = 0
     private var running = true
     private var priming = true
@@ -48,14 +83,23 @@ package final class AirPlayGroupSender {
     private var handlerForStop: ((String?) -> Void)?
     private var lastFailure: String?
 
-    package init(receivers: [Endpoint], senderName: String,
-                 volumeMemory: ReceiverVolumeMemory? = nil) throws {
+    package convenience init(receivers: [Endpoint], senderName: String,
+                             volumeMemory: ReceiverVolumeMemory? = nil) throws {
+        try self.init(receivers: receivers, senderName: senderName, volumeMemory: volumeMemory,
+                      ports: .airPlay)
+    }
+
+    init(receivers: [Endpoint], senderName: String, volumeMemory: ReceiverVolumeMemory? = nil,
+         ports: PTPGrandmaster.Ports, patience: Patience = Patience(),
+         heldLimit: Int = GroupMember.mostHeldPackets) throws {
         guard !receivers.isEmpty else { throw GroupFailure.needsReceiver }
         guard Set(receivers.map(\.id)).count == receivers.count else {
             throw GroupFailure.duplicateReceiver
         }
         timing = Session.Timing.newGroup()
-        clock = try PTPGrandmaster(clockID: UInt64(bitPattern: timing.clockIdentifier))
+        clock = try PTPGrandmaster(clockID: UInt64(bitPattern: timing.clockIdentifier), ports: ports)
+        self.patience = patience
+        self.heldLimit = heldLimit
         self.senderName = senderName
         self.volumeMemory = volumeMemory
 
@@ -63,39 +107,20 @@ package final class AirPlayGroupSender {
             for endpoint in receivers {
                 let member = try GroupMember(id: endpoint.id, host: endpoint.host,
                                              port: endpoint.port, senderName: senderName,
-                                             timing: timing)
+                                             timing: timing, heldLimit: heldLimit)
                 members.append(member)
                 try volumeMemory?.restoreVolume(for: endpoint.id) { try member.setVolume($0) }
                 if let level = member.currentVolume { volumeMemory?.remember(level, for: endpoint.id) }
                 try clock.register(member.connection.peerAddress)
             }
-            try publishPeers(to: members)
-
             // Both receivers first contest their own clocks. The sender's
             // Announce and Sync traffic must reach them before the first anchor.
-            Thread.sleep(forTimeInterval: 5)
-            guard let reading = clock.reading() else {
-                throw SenderFailure.receiverAnnouncedNoClock
-            }
-            let mapping = GroupTimeline(reading: reading,
-                                        ahead: AirPlaySender.anchorLead,
-                                        sampleRate: ALACFrame.sampleRate)
-            guard let anchor = mapping.anchor(forFrame: 0) else {
-                throw SenderFailure.receiverAnnouncedNoClock
-            }
-            for member in members {
-                try member.start(timestamp: anchor.rtpTime,
-                                 seconds: anchor.seconds,
-                                 fraction: anchor.fraction,
-                                 clockIdentifier: timing.clockIdentifier)
-            }
-            timeline = mapping
-            for member in members {
-                let id = member.id
-                member.events.stoppedHandler = { [weak self] reason in
-                    self?.memberStopped(id: id, reason: reason)
-                }
-            }
+            let asked = ProcessInfo.processInfo.systemUptime
+            for member in members { try setPeers(of: member, among: members) }
+            for member in members { waitForClock(of: member, since: asked) }
+            timeline = try startTogether(since: asked)
+            let opened = members
+            for member in opened { watchEvents(of: member) }
             startPump()
             startVolumePoller()
         } catch {
@@ -154,74 +179,64 @@ package final class AirPlayGroupSender {
         guard isRunning else { throw GroupFailure.groupEnded }
         guard !memberIDs.contains(endpoint.id) else { throw GroupFailure.duplicateReceiver }
 
+        state.lock()
+        joining = true
+        state.unlock()
+        do {
+            try join(endpoint)
+        } catch {
+            // The error names the request that was refused and its status.
+            state.lock()
+            joining = false
+            let abandoned = members.isEmpty
+            if !abandoned { lastFailure = "adding \(endpoint.id): \(error)" }
+            state.unlock()
+            // The last member was lost meanwhile, and this one was to replace it.
+            if abandoned { close() }
+            throw error
+        }
+    }
+
+    private func join(_ endpoint: Endpoint) throws {
         let member = try GroupMember(id: endpoint.id, host: endpoint.host,
                                      port: endpoint.port, senderName: senderName,
-                                     timing: timing)
+                                     timing: timing, heldLimit: heldLimit)
         var committed = false
         defer { if !committed { member.close(); clock.unregister(member.connection.peerAddress) } }
         try volumeMemory?.restoreVolume(for: endpoint.id) { try member.setVolume($0) }
         if let level = member.currentVolume { volumeMemory?.remember(level, for: endpoint.id) }
         try clock.register(member.connection.peerAddress)
 
-        state.lock()
-        let peers = members + [member]
-        state.unlock()
         do {
-            try publishPeers(to: peers)
-            Thread.sleep(forTimeInterval: 3)
-
-            state.lock()
-            defer { state.unlock() }
-            guard running, let anchor = timeline?.anchor(forFrame: nextFrame) else {
-                throw GroupFailure.groupEnded
-            }
-            try member.start(timestamp: anchor.rtpTime,
-                             seconds: anchor.seconds,
-                             fraction: anchor.fraction,
-                             clockIdentifier: timing.clockIdentifier)
-            members.append(member)
-            let id = member.id
-            member.events.stoppedHandler = { [weak self] reason in
-                self?.memberStopped(id: id, reason: reason)
-            }
-            member.events.requestHandler = eventHandler.map { handler in
-                { request in handler(id, request) }
-            }
+            let asked = ProcessInfo.processInfo.systemUptime
+            publishPeers(with: member)
+            try setPeers(of: member, among: currentMembers + [member])
+            waitForClock(of: member, since: asked)
+            try startJoining(member, since: asked)
             committed = true
         } catch {
-            recordFailure("adding \(endpoint.id): \(error)")
-            state.lock()
-            let remaining = members
-            state.unlock()
-            try? publishPeers(to: remaining)
+            publishPeers()
             throw error
         }
+        watchEvents(of: member)
     }
 
     package func remove(_ id: String) throws {
         changes.lock()
         defer { changes.unlock() }
-        guard isRunning else { throw GroupFailure.groupEnded }
         state.lock()
+        guard running else { state.unlock(); throw GroupFailure.groupEnded }
         guard let index = members.firstIndex(where: { $0.id == id }) else {
             state.unlock()
             throw GroupFailure.receiverNotInGroup
         }
         let departing = members.remove(at: index)
-        let remaining = members
+        let isLast = members.isEmpty
         state.unlock()
         departing.events.stoppedHandler = nil
         departing.close()
         clock.unregister(departing.connection.peerAddress)
-        if remaining.isEmpty {
-            close()
-        } else {
-            do { try publishPeers(to: remaining) }
-            catch {
-                recordFailure("updating peers after removing \(id): \(error)")
-                throw error
-            }
-        }
+        if isLast { close() } else { publishPeers() }
     }
 
     package func volume(of id: String) throws -> Float? {
@@ -337,10 +352,25 @@ package final class AirPlayGroupSender {
         stopped?(failure)
     }
 
-    private func publishPeers(to current: [GroupMember]) throws {
+    private var currentMembers: [GroupMember] {
+        state.lock()
+        defer { state.unlock() }
+        return members
+    }
+
+    private func setPeers(of member: GroupMember, among group: [GroupMember]) throws {
+        let others = group.filter { $0 !== member }.map { $0.connection.peerAddress }
+        try member.session.setPeers([member.connection.localAddress] + others)
+    }
+
+    /// Tells every member who is in the group now, and gives up only those that cannot be told.
+    /// Called with `changes` held.
+    private func publishPeers(with newcomer: GroupMember? = nil) {
+        let current = currentMembers
+        let group = current + (newcomer.map { [$0] } ?? [])
         for member in current {
-            let others = current.filter { $0 !== member }.map { $0.connection.peerAddress }
-            try member.session.setPeers([member.connection.localAddress] + others)
+            do { try setPeers(of: member, among: group) }
+            catch { lose(member, because: "updating peers: \(error)") }
         }
     }
 
@@ -350,28 +380,143 @@ package final class AirPlayGroupSender {
         state.unlock()
     }
 
-    private func memberStopped(id: String, reason: String) {
-        // The event reader must not do RTSP cleanup on its own queue. A member
-        // can stop while another membership change is already in progress.
-        let worker = Thread { [weak self] in
-            guard let self else { return }
-            do {
-                if self.memberIDs.count == 1 {
-                    self.recordFailure("event channel \(id): \(reason)")
-                }
-                try self.remove(id)
-                self.state.lock()
-                let handler = self.running ? self.memberLossHandler : nil
-                self.state.unlock()
-                handler?(id, reason)
-            } catch GroupFailure.receiverNotInGroup {
-                // An explicit removal already retired this member.
-            } catch GroupFailure.groupEnded {
-                // The group was dissolved while cleanup was queued.
-            } catch {
-                self.recordFailure("removing failed member \(id): \(error)")
-                self.close()
+    // MARK: - Starting on the shared clock
+
+    /// Waits until a receiver shows that it follows this clock, or until its time is up.
+    /// It is started either way, since not every receiver shows it.
+    private func waitForClock(of member: GroupMember, since asked: TimeInterval) {
+        while isRunning {
+            let standing = clock.standing(of: member.connection.peerAddress)
+            let limit: TimeInterval
+            switch standing {
+            case .following: limit = patience.minimum
+            case .silent: limit = patience.silent
+            case .undecided: limit = patience.clock
             }
+            if ProcessInfo.processInfo.systemUptime - asked >= limit { return }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
+    /// Whether a refused anchor is worth another attempt. A receiver answers 400
+    /// to a timeline it does not know (F-103), which passes once it follows it.
+    private func mayAskAgain(after error: Error, since asked: TimeInterval) -> Bool {
+        guard case RTSPFailure.receiverAnswered(status: 400, _, _) = error else { return false }
+        return ProcessInfo.processInfo.systemUptime - asked < patience.anchor
+    }
+
+    /// Starts the first members on one timeline, which is taken afresh for every attempt.
+    private func startTogether(since asked: TimeInterval) throws -> GroupTimeline {
+        while true {
+            guard let reading = clock.reading() else { throw SenderFailure.receiverAnnouncedNoClock }
+            let mapping = GroupTimeline(reading: reading, ahead: AirPlaySender.anchorLead,
+                                        sampleRate: ALACFrame.sampleRate)
+            guard let anchor = mapping.anchor(forFrame: 0) else {
+                throw SenderFailure.receiverAnnouncedNoClock
+            }
+            do {
+                for member in members {
+                    member.prepare(at: anchor.rtpTime)
+                    try member.place(anchor, clockIdentifier: timing.clockIdentifier)
+                }
+                for member in members { member.release() }
+                return mapping
+            } catch {
+                guard mayAskAgain(after: error, since: asked) else { throw error }
+                Thread.sleep(forTimeInterval: patience.retry)
+            }
+        }
+    }
+
+    /**
+     Brings one receiver onto the running timeline.
+
+     It is given audio from the very frame its anchor names, and holds it until
+     the receiver has accepted that anchor. So nothing waits for the round trip,
+     and its first block is the one the anchor speaks of.
+     */
+    private func startJoining(_ member: GroupMember, since asked: TimeInterval) throws {
+        while true {
+            state.lock()
+            guard running, let anchor = timeline?.anchor(forFrame: nextFrame) else {
+                state.unlock()
+                throw GroupFailure.groupEnded
+            }
+            let revision = timelineRevision
+            member.prepare(at: anchor.rtpTime)
+            joiner = member
+            state.unlock()
+
+            var refusal: Error?
+            do { try member.place(anchor, clockIdentifier: timing.clockIdentifier) }
+            catch { refusal = error }
+
+            state.lock()
+            joiner = nil
+            if refusal == nil, running, revision == timelineRevision, member.isIntact {
+                members.append(member)
+                joining = false
+                let handler = eventHandler
+                let id = member.id
+                member.events.requestHandler = handler.map { callback in
+                    { request in callback(id, request) }
+                }
+                member.release()
+                state.unlock()
+                return
+            }
+            state.unlock()
+
+            if let refusal {
+                guard mayAskAgain(after: refusal, since: asked) else { throw refusal }
+                Thread.sleep(forTimeInterval: patience.retry)
+            }
+        }
+    }
+
+    // MARK: - Losing a member
+
+    private func watchEvents(of member: GroupMember) {
+        member.events.stoppedHandler = { [weak self, weak member] reason in
+            guard let self, let member else { return }
+            self.lose(member, because: reason)
+        }
+        // It may have stopped before anybody was listening.
+        if !member.events.running { lose(member, because: "the event connection closed") }
+    }
+
+    /**
+     Gives up one member and keeps the rest playing.
+
+     Every way a receiver fails on its own ends here, once. It is out of the
+     group when this returns. Saying goodbye to it takes requests, so that is
+     left to a thread of its own, and so is ending a group that has nobody left.
+     */
+    private func lose(_ member: GroupMember, because reason: String) {
+        state.lock()
+        guard running, let index = members.firstIndex(where: { $0 === member }) else {
+            state.unlock()
+            return
+        }
+        members.remove(at: index)
+        // Now rather than after the goodbye, so a receiver that is added again
+        // at once is not taken off the clock by the end of its last session.
+        clock.unregister(member.connection.peerAddress)
+        let isLast = members.isEmpty && !joining
+        if members.isEmpty { lastFailure = "\(member.id): \(reason)" }
+        let handler = isLast ? nil : memberLossHandler
+        state.unlock()
+
+        let worker = Thread { [self] in
+            if isLast { close() }
+            member.events.stoppedHandler = nil
+            // Before anybody hears of it, so that a receiver added again at once
+            // is not still holding this session.
+            member.close()
+            handler?(member.id, reason)
+            changes.lock()
+            defer { changes.unlock() }
+            publishPeers()
         }
         worker.name = "AirplayKit.groupMemberLoss"
         worker.start()
@@ -433,17 +578,18 @@ package final class AirPlayGroupSender {
             }
             if !filled { for index in packet.indices { packet[index] = 0 } }
 
+            // Handed over under the lock, so that a receiver joining at this
+            // moment gets either this packet or the next one as its first.
+            var lost: [(member: GroupMember, error: Error)] = []
             state.lock()
-            let current = members
+            for member in members {
+                do { try member.write(packet) }
+                catch { lost.append((member, error)) }
+            }
+            try? joiner?.write(packet)
             nextFrame &+= UInt64(ALACFrame.framesPerPacket)
             state.unlock()
-            do {
-                for member in current { try member.write(packet) }
-            } catch {
-                recordFailure("audio write: \(error)")
-                close()
-                return
-            }
+            for (member, error) in lost { lose(member, because: "sending audio: \(error)") }
 
             due += ALACFrame.packetDuration
             let now = ProcessInfo.processInfo.systemUptime
@@ -461,30 +607,24 @@ package final class AirPlayGroupSender {
         }
     }
 
-    private func reanchor() throws {
-        changes.lock()
-        defer { changes.unlock() }
+    /// Puts the group on a fresh timeline from the next frame on. Each member's
+    /// own writer sends the anchor, so none of them waits for another.
+    func reanchor() throws {
         guard let reading = clock.reading() else { throw SenderFailure.receiverAnnouncedNoClock }
         state.lock()
-        let frame = nextFrame
-        let current = members
-        state.unlock()
+        defer { state.unlock() }
         let now = GroupTimeline(reading: reading, ahead: AirPlaySender.anchorLead,
                                 sampleRate: ALACFrame.sampleRate)
         let mapping = GroupTimeline(baseSeconds: now.baseSeconds
-                                    - Double(frame) / Double(ALACFrame.sampleRate),
+                                    - Double(nextFrame) / Double(ALACFrame.sampleRate),
                                     sampleRate: ALACFrame.sampleRate)
-        guard let anchor = mapping.anchor(forFrame: frame) else {
+        guard let anchor = mapping.anchor(forFrame: nextFrame) else {
             throw SenderFailure.receiverAnnouncedNoClock
         }
-        for member in current {
-            try member.session.setAnchor(rtpTime: anchor.rtpTime,
-                                         seconds: anchor.seconds,
-                                         fraction: anchor.fraction,
-                                         timelineIdentifier: timing.clockIdentifier)
-        }
-        state.lock()
         timeline = mapping
-        state.unlock()
+        timelineRevision += 1
+        for member in members {
+            member.reanchor(anchor, clockIdentifier: timing.clockIdentifier)
+        }
     }
 }

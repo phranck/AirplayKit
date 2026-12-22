@@ -20,7 +20,7 @@ package enum PairingError: UInt8, Error, Equatable {
 
 /// What can go wrong reading a receiver's answer, beyond the receiver saying so itself.
 package enum PairSetupFailure: Error, Equatable {
-    /// The body was not a TLV8 sequence, or ended in the middle of an item.
+    /// The answer was not a message, or its body was not a TLV8 sequence.
     case answerIsNotReadable
 
     /// The receiver named a state other than the one this step expects.
@@ -34,6 +34,9 @@ package enum PairSetupFailure: Error, Equatable {
 
     /// The receiver reported a failure whose number has no name here.
     case receiverRefusedWithUnknownCode(UInt8)
+
+    /// The receiver answered a pairing request with a status other than 200.
+    case requestRefused(status: Int, reason: String, request: String)
 }
 
 /**

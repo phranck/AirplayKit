@@ -207,6 +207,8 @@ The current sender's minimal two-Sonos probe did not establish that common clock
 
 A separate sender implementation reports that it runs an active gPTP-dialect grandmaster with one clock shared by its group sessions. It says its packets use `majorSdoId=1`, an announcing priority that outranks the receivers, unicast Sync and Follow_Up, and replies to delay and unicast-negotiation requests ([Music Assistant, `airplay-cli` design](https://github.com/music-assistant/airplay-cli/blob/main/DESIGN.md), reported as implementation behaviour). This provides a concrete design to verify against the wire. It does not settle whether all receiver models follow that clock; the same implementation reports a standalone HomePod case that instead requires following the receiver's clock.
 
+The current sender does run such a clock. Every receiver that has played in a group from it sent it `Delay_Req` messages (measured, F-125, F-126 and F-137). So it takes a receiver that sends those and no longer announces a clock of its own as following, and waits for that before the first anchor. A receiver that stays silent is not refused, because some never send PTP at all (F-085). That a `400` to an anchor during a join means the receiver has not followed yet is inferred from F-103 and has not been observed in a failing join.
+
 `rate` is what starts and stops the group together. Its low bit means play when odd and pause when even, so a pause is one anchor message to each member rather than a separate stop protocol. <doc:Protocol-Control> covers what that looks like in a running session.
 
 ## The NTP path, in full
