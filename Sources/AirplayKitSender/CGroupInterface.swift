@@ -218,7 +218,19 @@ package func pa_group_member_id(_ pointer: UnsafeMutableRawPointer?,
         if let out, capacity > 0 { out.pointee = 0 }
         return 0
     }
-    let bytes = Array(ids[index].utf8)
+    return copy(ids[index], to: out, capacity)
+}
+
+@_cdecl("pa_group_failure")
+package func pa_group_failure(_ pointer: UnsafeMutableRawPointer?,
+                              _ out: UnsafeMutablePointer<CChar>?,
+                              _ capacity: Int) -> Int {
+    copy(heldGroup(pointer)?.sender.endedBecause ?? "", to: out, capacity)
+}
+
+/// Copies what fits, always terminated, and returns the bytes the whole text needs.
+private func copy(_ text: String, to out: UnsafeMutablePointer<CChar>?, _ capacity: Int) -> Int {
+    let bytes = Array(text.utf8)
     if let out, capacity > 0 {
         let count = min(bytes.count, capacity - 1)
         for offset in 0..<count { out[offset] = CChar(bitPattern: bytes[offset]) }

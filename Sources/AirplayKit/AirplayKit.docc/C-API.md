@@ -46,6 +46,7 @@ These functions write UTF-8 into a caller-owned buffer and return the complete b
 - `pa_group_remove`: Remove a receiver from a running group.
 - `pa_group_member_count`: Read the current membership size.
 - `pa_group_member_id`: Copy a member's stable ID to a caller-owned UTF-8 buffer.
+- `pa_group_failure`: Copy why the last join failed or the group ended, for a log.
 - `pa_group_write`: Queue interleaved signed 16-bit stereo frames.
 - `pa_group_is_running`: Check whether the group still accepts audio.
 - `pa_group_held_frames`: Read the number of frames waiting in the group buffer.

@@ -654,6 +654,14 @@ size_t pa_group_member_count(PAGroup *group);
  */
 size_t pa_group_member_id(PAGroup *group, size_t index, char *out, size_t capacity);
 
+/**
+ Copies why the last `pa_group_add` failed or why the group ended into `out`,
+ for a log rather than for a person. It names the request a receiver refused and
+ its status. Sized and terminated like `pa_group_member_id`, and empty where
+ nothing has failed.
+ */
+size_t pa_group_failure(PAGroup *group, char *out, size_t capacity);
+
 /** Copies interleaved signed 16-bit stereo PCM without waiting for the network. */
 bool pa_group_write(PAGroup *group, const int16_t *frames, size_t frameCount);
 
