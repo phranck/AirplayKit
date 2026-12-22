@@ -4,7 +4,7 @@ Play one PCM source through several AirPlay 2 receivers with a shared timeline.
 
 ## Open and feed a group
 
-``AirPlayGroup`` needs one or more distinct receivers reported by discovery as AirPlay 2 capable. Start with one when another receiver may be added later without interrupting playback. Opening pairs with each receiver and waits for the sender's shared PTP clock to settle. Call it away from an audio callback or the main queue.
+``AirPlayGroup`` needs one or more distinct receivers reported by discovery as AirPlay 2 capable. Start with one when another receiver may be added later without interrupting playback. Opening pairs with each receiver and waits until each receiver shows that it follows the sender's shared PTP clock, for at least three and usually no more than ten seconds. A receiver that shows nothing is started after five. If a receiver refuses its start time because it does not follow the clock yet, the sender asks again with a fresh one for up to fifteen seconds. Joining waits the same way. Call it away from an audio callback or the main queue.
 
 ```swift
 let group = try AirPlayGroup(receivers: [office, diningRoom], senderName: "My App")
@@ -29,7 +29,7 @@ let current = group.memberIDs
 group.dissolve()
 ```
 
-Adding or removing a receiver keeps the remaining members connected and playing. Removing the last member ends the group. A failed member's event connection is retired while the remaining members continue; `.lost` distinguishes that from an explicit `.left`. If peer-list cleanup fails, the group ends and reports the failure. ``AirPlayGroup/observeMembership(deliveringOn:_:)`` reports creation, joins, departures, loss, dissolution and unexpected ends for this sender's group. ``AirPlayGroup/observeChanges(deliveringOn:_:)`` reports the same operations as ``AirPlayEvent`` values. Single-member failure handling still needs a physical disconnection test.
+Adding or removing a receiver keeps the remaining members connected and playing. Removing the last member ends the group. A member that hangs up, refuses a group request or falls 30 seconds behind is lost while the remaining members continue; `.lost` distinguishes that from an explicit `.left`. Each member has its own audio queue, so a slow one does not hold up the others. Losing the last member ends the group with a reason. After a failed join, ``AirPlayGroup/endedBecause`` names the request the receiver refused and its status. ``AirPlayGroup/observeMembership(deliveringOn:_:)`` reports creation, joins, departures, loss, dissolution and unexpected ends for this sender's group. ``AirPlayGroup/observeChanges(deliveringOn:_:)`` reports the same operations as ``AirPlayEvent`` values. Single-member failure handling is tested against simulated receivers and still needs a physical disconnection test.
 
 ## Control volume
 

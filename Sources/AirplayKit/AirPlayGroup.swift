@@ -88,6 +88,7 @@ public final class AirPlayGroup {
     public func discardHeldAudio() -> Int { heldSender()?.discardHeldAudio() ?? 0 }
 
     /// A transport or receiver failure that ended the group, if one was observed.
+    /// While the group runs, why the last receiver could not be added.
     public var endedBecause: String? { heldSender()?.endedBecause }
 
     /// Adds another AirPlay 2 receiver without restarting existing members.

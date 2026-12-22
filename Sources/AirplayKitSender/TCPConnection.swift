@@ -80,8 +80,8 @@ package final class TCPConnection {
 
      Under a lock because ``stop()`` and ``close()`` run on a different thread
      from the one inside `send` or `recv`, which is the whole arrangement those
-     two exist for. Held only around these two values and never across a
-     syscall, or ``stop()`` would wait for the call it is meant to bring back.
+     two exist for. Never held across one of those calls, or ``stop()`` would
+     wait for the call it is meant to bring back.
      */
     private let state = NSLock()
     private var wasStopped = false
@@ -160,9 +160,12 @@ package final class TCPConnection {
     public func stop() {
         // Recorded before the shutdown, so the thread this is about to bring
         // back out of its syscall finds the answer already there.
+        //
+        // The shutdown itself is under the lock too, so it cannot meet a
+        // descriptor that ``close()`` is releasing. It never blocks.
         state.lock()
+        defer { state.unlock() }
         wasStopped = true
-        state.unlock()
 
         guard handle >= 0 else { return }
 
@@ -176,6 +179,8 @@ package final class TCPConnection {
      true, and says why.
      */
     public func close() {
+        state.lock()
+        defer { state.unlock() }
         guard handle >= 0 else { return }
 
         #if canImport(Glibc)

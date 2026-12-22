@@ -96,7 +96,12 @@ package final class ReceiverConnection {
     }
 
     /// Closes the connection, once nothing is inside a call on it.
+    ///
+    /// Waits for an exchange another thread is still in, which ``stop()`` has
+    /// brought back by then.
     public func close() {
+        exchange.lock()
+        defer { exchange.unlock() }
         connection.close()
     }
 
