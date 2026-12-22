@@ -158,6 +158,9 @@ package final class ReceiverConnection {
     // MARK: - Private
 
     /// One `POST /pair-setup`, whose answer is the next message's input.
+    ///
+    /// A refusal here is a refusal to pair, which no later request can report,
+    /// so it leaves as a pairing failure and not as one of the session's.
     private func send(pairingMessage body: Data) throws -> Data {
         let request = RTSPRequest(method: "POST",
                                   uri: "/pair-setup",
@@ -167,7 +170,13 @@ package final class ReceiverConnection {
                                   ],
                                   body: body)
 
-        return try send(request).body
+        do { return try send(request).body }
+        catch RTSPFailure.receiverAnswered(let status, let reason, let request) {
+            throw PairSetupFailure.requestRefused(status: status, reason: reason, request: request)
+        }
+        catch RTSPFailure.answerIsNotReadable {
+            throw PairSetupFailure.answerIsNotReadable
+        }
     }
 
     private func identityHeaders() -> [(name: String, value: String)] {

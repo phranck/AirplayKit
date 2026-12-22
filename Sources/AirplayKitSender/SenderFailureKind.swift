@@ -55,10 +55,10 @@ package enum SenderFailureKind {
         case is SRPError, is PairSetupFailure:
             self = .pairingRefused
 
-        // A receiver that answers something other than 200, or answers with
-        // something that is not a message, is refusing rather than failing.
-        case RTSPFailure.receiverAnswered, RTSPFailure.answerIsNotReadable:
-            self = .pairingRefused
+        // It paired and then refused a later request, such as an anchor on a
+        // clock it does not follow yet. Nothing about access to the speaker.
+        case is RTSPFailure:
+            self = .senderFailed
 
         // Nothing to do with the receiver. The ports the clock listens on are
         // below 1024, and this machine would not grant them.
