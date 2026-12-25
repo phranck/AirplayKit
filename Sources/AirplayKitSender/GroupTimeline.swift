@@ -28,9 +28,14 @@ struct GroupTimeline {
         self.sampleRate = sampleRate
     }
 
+    /// When a frame is heard, on the clock the timeline was made from.
+    func seconds(ofFrame frame: UInt64) -> Double {
+        baseSeconds + Double(frame) / Double(sampleRate)
+    }
+
     func anchor(forFrame frame: UInt64) -> Anchor? {
         guard sampleRate > 0 else { return nil }
-        let time = baseSeconds + Double(frame) / Double(sampleRate)
+        let time = seconds(ofFrame: frame)
         guard time.isFinite, time >= 0, time < Double(Int64.max) else { return nil }
         let seconds = Int64(time)
         let fractional = time - Double(seconds)

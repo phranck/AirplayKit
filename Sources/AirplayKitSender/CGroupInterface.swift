@@ -260,6 +260,14 @@ package func pa_group_held_frames(_ pointer: UnsafeMutableRawPointer?) -> Int {
     heldGroup(pointer)?.sender.heldFrames ?? 0
 }
 
+@_cdecl("pa_group_get_latency")
+package func pa_group_get_latency(_ pointer: UnsafeMutableRawPointer?,
+                                  _ seconds: UnsafeMutablePointer<Double>?) -> Bool {
+    guard let seconds, let latency = heldGroup(pointer)?.sender.latency else { return false }
+    seconds.pointee = latency
+    return true
+}
+
 @_cdecl("pa_group_discard_held_audio")
 package func pa_group_discard_held_audio(_ pointer: OpaquePointer?) -> Int {
     guard let pointer else { return 0 }

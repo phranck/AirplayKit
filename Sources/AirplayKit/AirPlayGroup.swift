@@ -83,6 +83,12 @@ public final class AirPlayGroup {
     /// How many frames have been accepted but not yet sent.
     public var heldFrames: Int { heldSender()?.heldFrames ?? 0 }
 
+    /// How many seconds from now a frame written now is heard.
+    ///
+    /// It takes in everything the group buffers and changes with it, so ask again whilst playing.
+    /// `nil` before enough audio was written for it to start going out, and once the group has ended.
+    public var latency: TimeInterval? { heldSender()?.latency }
+
     /// Discards audio not yet sent to group members, such as the end of a replaced programme.
     @discardableResult
     public func discardHeldAudio() -> Int { heldSender()?.discardHeldAudio() ?? 0 }

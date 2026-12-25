@@ -73,6 +73,10 @@ package final class AirPlayGroupSender {
     /// Moves with every new timeline, so a join can tell that its anchor went stale.
     private var timelineRevision = 0
     private var nextFrame: UInt64 = 0
+
+    /// Frames the pump has read from the ring and not handed to the members yet.
+    /// They are in neither the ring nor ``nextFrame``.
+    private var framesInHand = 0
     private var running = true
     private var priming = true
     private var pump: Thread?
@@ -144,6 +148,25 @@ package final class AirPlayGroupSender {
     }
 
     package var heldFrames: Int { ring.held / ALACFrame.channelCount }
+
+    /**
+     How many seconds from now a frame written now is heard.
+
+     What is in the ring and in the pump's hand goes out before that frame, so
+     its place on the timeline follows from them, and the clock says how far
+     away that place is.
+
+     @returns The seconds, or nil whilst silence goes out until enough audio is
+     buffered, and once the group is over.
+     */
+    package var latency: TimeInterval? {
+        state.lock()
+        defer { state.unlock() }
+        guard running, !priming, let timeline, let reading = clock.reading() else { return nil }
+        let frame = nextFrame + UInt64(framesInHand + heldFrames)
+        let now = GroupTimeline(reading: reading, ahead: 0, sampleRate: ALACFrame.sampleRate)
+        return timeline.seconds(ofFrame: frame) - now.baseSeconds
+    }
 
     package func discardHeldAudio() -> Int { ring.drain() / ALACFrame.channelCount }
 
@@ -559,20 +582,34 @@ package final class AirPlayGroupSender {
         handler?(id, level)
     }
 
+    /// Whether enough audio was buffered once for it to go out, which it does from then on.
+    private func hasPrimed() -> Bool {
+        state.lock()
+        defer { state.unlock() }
+        if priming, heldFrames >= AirPlaySender.primeFrames { priming = false }
+        return !priming
+    }
+
+    /// Reads one packet and notes it as in hand in the same step, so that ``latency`` never misses it.
+    private func take(_ packet: inout [Int16]) -> Bool {
+        state.lock()
+        defer { state.unlock() }
+        guard ring.read(into: &packet) else { return false }
+        framesInHand = ALACFrame.framesPerPacket
+        return true
+    }
+
     private func pumpLoop() {
         let packetSamples = ALACFrame.framesPerPacket * ALACFrame.channelCount
         var packet = [Int16](repeating: 0, count: packetSamples)
         var due = ProcessInfo.processInfo.systemUptime
 
         while isRunning {
-            if priming, ring.held >= AirPlaySender.primeFrames * ALACFrame.channelCount {
-                priming = false
-            }
             var filled = false
-            if !priming {
+            if hasPrimed() {
                 let until = ProcessInfo.processInfo.systemUptime + ALACFrame.packetDuration * 4
                 while !filled, isRunning, ProcessInfo.processInfo.systemUptime < until {
-                    filled = ring.read(into: &packet)
+                    filled = take(&packet)
                     if !filled { Thread.sleep(forTimeInterval: 0.001) }
                 }
             }
@@ -588,6 +625,7 @@ package final class AirPlayGroupSender {
             }
             try? joiner?.write(packet)
             nextFrame &+= UInt64(ALACFrame.framesPerPacket)
+            framesInHand = 0
             state.unlock()
             for (member, error) in lost { lose(member, because: "sending audio: \(error)") }
 
