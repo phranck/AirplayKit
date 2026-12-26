@@ -55,6 +55,11 @@ package final class AirPlayGroupSender {
      */
     static let leastLead = Double(Session.leastLatency) / Double(ALACFrame.sampleRate)
 
+    /// As many packets as fit into the longest lead a timeline has.
+    private static let mostSent = Int((AirPlaySender.anchorLead / ALACFrame.packetDuration).rounded(.up))
+
+    private static let silence = [Int16](repeating: 0, count: ALACFrame.framesPerPacket * ALACFrame.channelCount)
+
     private let patience: Patience
     private let heldLimit: Int
     private let timing: Session.Timing
@@ -81,6 +86,11 @@ package final class AirPlayGroupSender {
     /// Moves with every new timeline, so a join can tell that its anchor went stale.
     private var timelineRevision = 0
     private var nextFrame: UInt64 = 0
+
+    /// The programme's packets that went out on this timeline and may not have been
+    /// heard yet, oldest first. They are kept whilst muted as well.
+    private var sent: [[Int16]] = []
+    private var muted = false
     private var running = true
     private var priming = true
     private var pump: Thread?
@@ -187,6 +197,52 @@ package final class AirPlayGroupSender {
         defer { state.unlock() }
         priming = true
         return ring.drain() / ALACFrame.channelCount
+    }
+
+    package var isMuted: Bool {
+        state.lock()
+        defer { state.unlock() }
+        return muted
+    }
+
+    /**
+     Silences every receiver, or lets the programme be heard again, without waiting for any.
+
+     The receivers drop what they hold and are sent the same stretch once more, as
+     silence or as audio. The programme goes on either way, and the volume of a
+     receiver has no part in it, so none can be left silent.
+     */
+    package func setMuted(_ muted: Bool) throws {
+        state.lock()
+        defer { state.unlock() }
+        guard running else { throw GroupFailure.groupEnded }
+        guard muted != self.muted else { return }
+        self.muted = muted
+        resendWhatIsAhead()
+    }
+
+    /**
+     Replaces what the receivers have not played yet. Called with `state` held.
+
+     The packets keep the moments they are heard at and get new places in the
+     stream. A receiver may drop everything before the place a flush names, so
+     using the old places again would lose the packets that are sent now.
+     */
+    private func resendWhatIsAhead() {
+        // With less left than that, the pump is about to take a fresh timeline.
+        guard let timeline, let lead, lead >= Self.leastLead else { return }
+        let again = sent.suffix(Int((lead - Self.leastLead) / ALACFrame.packetDuration))
+        let mapping = GroupTimeline(baseSeconds: timeline.baseSeconds
+                                    - Double(again.count) * ALACFrame.packetDuration,
+                                    sampleRate: ALACFrame.sampleRate)
+        guard let anchor = mapping.anchor(forFrame: nextFrame) else { return }
+        self.timeline = mapping
+        timelineRevision += 1
+        let packets = again.map { muted ? Self.silence : $0 }
+        for member in members {
+            member.restart(at: anchor, clockIdentifier: timing.clockIdentifier, with: packets)
+        }
+        nextFrame &+= UInt64(packets.count * ALACFrame.framesPerPacket)
     }
 
     package var groupID: String { timing.groupUUID }
@@ -621,8 +677,7 @@ package final class AirPlayGroupSender {
     }
 
     private func pumpLoop() {
-        let packetSamples = ALACFrame.framesPerPacket * ALACFrame.channelCount
-        var packet = [Int16](repeating: 0, count: packetSamples)
+        var packet = Self.silence
         var due = ProcessInfo.processInfo.systemUptime
 
         while isRunning {
@@ -644,11 +699,14 @@ package final class AirPlayGroupSender {
             }
             // Handed over under the lock, so that a receiver joining at this
             // moment gets either this packet or the next one as its first.
+            let audible = muted ? Self.silence : packet
             for member in members {
-                do { try member.write(packet) }
+                do { try member.write(audible) }
                 catch { lost.append((member, error)) }
             }
-            try? joiner?.write(packet)
+            try? joiner?.write(audible)
+            if sent.count == Self.mostSent { sent.removeFirst() }
+            sent.append(packet)
             nextFrame &+= UInt64(ALACFrame.framesPerPacket)
             state.unlock()
             for (member, error) in lost { lose(member, because: "sending audio: \(error)") }
@@ -680,6 +738,7 @@ package final class AirPlayGroupSender {
         }
         timeline = mapping
         timelineRevision += 1
+        sent = []
         for member in members {
             member.reanchor(anchor, clockIdentifier: timing.clockIdentifier)
         }

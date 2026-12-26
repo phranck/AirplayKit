@@ -100,6 +100,28 @@ public final class AirPlayGroup {
     @discardableResult
     public func discardHeldAudio() -> Int { heldSender()?.discardHeldAudio() ?? 0 }
 
+    /// Whether the group is muted. A new group is not.
+    public var isMuted: Bool { heldSender()?.isMuted ?? false }
+
+    /// Silences every receiver at once, or lets the group be heard again.
+    ///
+    /// The receivers drop the seconds of audio they already hold and play silence in their place, or
+    /// the audio again. Keep writing whilst muted: the programme goes on, every frame keeps the moment
+    /// it is heard at, and ``latency`` does not change. Sound returns after about a quarter of a second,
+    /// which is the lead a receiver is given.
+    ///
+    /// No receiver's volume is changed, so none stays silent once it has left the group. A receiver
+    /// that joins a muted group starts silent. The call does not wait for the receivers, and may be
+    /// repeated as quickly as wanted. The last one counts.
+    ///
+    /// - Parameter muted: Whether the group is to be silent. Asking for the present state does nothing.
+    /// - Throws: ``AirPlayError/sessionEnded`` once the group has ended.
+    public func setMuted(_ muted: Bool) throws {
+        guard let sender = heldSender() else { throw AirPlayError.sessionEnded }
+        do { try sender.setMuted(muted) }
+        catch { throw Self.publicError(error) }
+    }
+
     /// A transport or receiver failure that ended the group, if one was observed.
     /// While the group runs, why the last receiver could not be added.
     public var endedBecause: String? { heldSender()?.endedBecause }

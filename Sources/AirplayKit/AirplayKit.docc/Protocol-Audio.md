@@ -222,4 +222,16 @@ Buffered audio is ALAC when lossless and AAC when lossy (reported confirmed, [sh
 
 With no `flushFromSeq` it is an immediate flush up to the `until` point, which is what a stop does. With `flushFromSeq` present it is a range flush, which drops only the blocks between the two points and leaves audio queued beyond them alone. That is what makes a track change seamless: the tail of the old track goes and the head of the new one stays.
 
+A range flush cannot silence a receiver at once. In shairport-sync it waits until the block numbered `flushFromSeq` is processed, and what was decoded before that still plays. An immediate flush stops playback straight away, clears the anchor and drops blocks up to `flushUntilSeq`, and nothing plays until the next `SETRATEANCHORTIME` (reported confirmed, [shairport-sync, `rtsp.c`](https://github.com/mikebrady/shairport-sync/blob/master/rtsp.c) and [`ap2_buffered_audio_processor.c`](https://github.com/mikebrady/shairport-sync/blob/master/ap2_buffered_audio_processor.c)).
+
+AirplayKit mutes a group with the sequence Apple's sender uses at a track change (F-058):
+
+1. `FLUSHBUFFERED` without `flushFromSeq`, up to the next sequence number.
+2. `SETRATEANCHORTIME` at `rate: 1`, a quarter of a second ahead.
+3. The stretch the receiver has just dropped, as silence or as audio, in new blocks. The sequence and the nonce go on counting, because a nonce must never be used twice.
+
+Every sample keeps the moment it is heard at. Only its `rtpTime` differs.
+
+The realtime stream has an immediate flush only: `FLUSH`, with the sequence number and timestamp in the `RTP-Info` header (reported confirmed by both, [shairport-sync, `rtsp.c`](https://github.com/mikebrady/shairport-sync/blob/master/rtsp.c) and [openairplay, `airplay2-receiver`](https://github.com/openairplay/airplay2-receiver/blob/master/ap2-receiver.py)). Groups do not use that stream.
+
 <doc:Protocol-Control> covers where `FLUSHBUFFERED` sits in a running session.

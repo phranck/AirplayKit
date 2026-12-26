@@ -19,6 +19,7 @@ final class GroupMember {
     private enum Item {
         case packet([Int16])
         case anchor(GroupTimeline.Anchor, clockIdentifier: Int64)
+        case restart(GroupTimeline.Anchor, clockIdentifier: Int64)
     }
 
     /**
@@ -113,6 +114,20 @@ final class GroupMember {
         state.signal()
     }
 
+    /**
+     Has the receiver drop what it holds and play these packets from an anchor on.
+
+     They also take the place of everything it has not been sent yet, so what a
+     slow receiver still had to come does not hold this up. Does not wait for it.
+     */
+    func restart(at anchor: GroupTimeline.Anchor, clockIdentifier: Int64, with packets: [[Int16]]) {
+        state.lock()
+        defer { state.unlock() }
+        guard !closed, failure == nil else { return }
+        held = [.restart(anchor, clockIdentifier: clockIdentifier)] + packets.map(Item.packet)
+        state.signal()
+    }
+
     func start(timestamp: UInt32, seconds: Int64, fraction: Int64,
                clockIdentifier: Int64) throws {
         prepare(at: timestamp)
@@ -153,6 +168,7 @@ final class GroupMember {
                 switch item {
                 case .packet(let samples): try audio.write(samples)
                 case .anchor(let anchor, let clock): try place(anchor, clockIdentifier: clock)
+                case .restart(let anchor, let clock): try flush(for: anchor, clockIdentifier: clock)
                 }
             } catch {
                 state.lock()
@@ -165,6 +181,18 @@ final class GroupMember {
         writerFinished = true
         state.broadcast()
         state.unlock()
+    }
+
+    /// Drops what the receiver holds, and starts it again at an anchor. Only on the writer's thread.
+    private func flush(for anchor: GroupTimeline.Anchor, clockIdentifier: Int64) throws {
+        audio.start(at: anchor.rtpTime)
+        do {
+            try session.flushBuffered(untilSequence: audio.nextSequence, timestamp: anchor.rtpTime)
+        } catch RTSPFailure.receiverAnswered {
+            // Not worth losing the receiver. The anchor below puts what it still
+            // holds into the past, apart from the last quarter of a second.
+        }
+        try place(anchor, clockIdentifier: clockIdentifier)
     }
 
     private func nextItem() -> Item? {

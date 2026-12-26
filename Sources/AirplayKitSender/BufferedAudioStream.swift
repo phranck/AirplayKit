@@ -88,9 +88,9 @@ package final class BufferedAudioStream {
     /// The next buffered block's sequence number, for a final flush.
     var nextSequence: UInt32 { sequence }
 
-    /// Places a new group member at the shared media position before its first block.
+    /// Places the next block at a position on the shared timeline, before the first block or after a
+    /// flush. The sequence and the nonce go on counting.
     func start(at timestamp: UInt32) {
-        precondition(sequence == 0)
         self.timestamp = timestamp
     }
 

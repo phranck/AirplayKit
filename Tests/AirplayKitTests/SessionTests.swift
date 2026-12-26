@@ -55,6 +55,11 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(latency, -1)
     }
 
+    func testAnAbsentGroupCannotBeMuted() {
+        XCTAssertEqual(CAirplayKit.pa_group_set_muted(nil, true), PAResultInvalidArgument)
+        XCTAssertFalse(CAirplayKit.pa_group_is_muted(nil))
+    }
+
     func testReceiverEventPreservesTheBodyAndNamesAPropertyListCommand() throws {
         let body = try PropertyListSerialization.data(fromPropertyList: ["type": "updateInfo", "value": ["x": 1]],
                                                       format: .binary, options: 0)

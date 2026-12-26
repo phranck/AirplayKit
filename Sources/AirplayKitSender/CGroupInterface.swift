@@ -274,6 +274,20 @@ package func pa_group_discard_held_audio(_ pointer: OpaquePointer?) -> Int {
     return heldGroup(UnsafeMutableRawPointer(pointer))?.sender.discardHeldAudio() ?? 0
 }
 
+@_cdecl("pa_group_set_muted")
+package func pa_group_set_muted(_ pointer: OpaquePointer?, _ muted: Bool) -> Int32 {
+    guard let group = heldGroup(pointer.map(UnsafeMutableRawPointer.init)) else { return CResult.invalidArgument.rawValue }
+    do {
+        try group.sender.setMuted(muted)
+        return CResult.ok.rawValue
+    } catch { return outcome(for: error).rawValue }
+}
+
+@_cdecl("pa_group_is_muted")
+package func pa_group_is_muted(_ pointer: OpaquePointer?) -> Bool {
+    heldGroup(pointer.map(UnsafeMutableRawPointer.init))?.sender.isMuted ?? false
+}
+
 @_cdecl("pa_group_get_volume")
 package func pa_group_get_volume(_ pointer: UnsafeMutableRawPointer?,
                                  _ identifier: UnsafePointer<CChar>?,
