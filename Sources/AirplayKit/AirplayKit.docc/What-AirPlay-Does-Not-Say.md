@@ -16,6 +16,10 @@ Measured on one network on 2026-09-24, with five Sonos, a HomePod mini, an Apple
 
 **What it actually is.** Its model is a product label such as `One` or `Bookshelf`, and two different products arrive under one word: `Bookshelf` is IKEA's SYMFONISK, and `One` covers both a Sonos One and a Sonos One paired into a stereo set.
 
+## A receiver's name is read, not written
+
+``AirPlayReceiver/name`` comes from the service record, and this library has no call to change it. AirPlay has a request that carries a new name, but no real receiver has been shown to accept it from a sender outside the Home app. <doc:Protocol-Open-Questions> says what is known and what would settle it.
+
 ## What the group field does not mean
 
 ``AirPlayReceiver/groupID`` looks as though it says which speakers play together. It does not.

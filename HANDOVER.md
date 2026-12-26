@@ -6,7 +6,7 @@ Read this once, then work from the issues. **The issues are the plan**, this fil
 
 ## What the library is for
 
-[#113](https://github.com/phranck/AirplayKit/issues/113) states the original scope. The later decision narrows the supported sender platforms to macOS and Linux. A program must be able to find receivers, stream to one, group several and dissolve the group, set the volume of one speaker or all group members, read each speaker's model and name, and receive typed AirplayKit events when observable values change. Speaker renaming is out of scope.
+[#113](https://github.com/phranck/AirplayKit/issues/113) states the original scope. The later decision narrows the supported sender platforms to macOS and Linux. A program must be able to find receivers, stream to one, group several and dissolve the group, set the volume of one speaker or all group members, read each speaker's model and name, and receive typed AirplayKit events when observable values change. Speaker renaming is wanted if AirPlay itself allows it, which is not established: [#118](https://github.com/phranck/AirplayKit/issues/118).
 
 Two rules on that, both stated by phranck and both non-negotiable:
 

@@ -118,6 +118,14 @@ Eter Radio on this Mac connected successfully with `POST /pair-verify` and `X-Ap
 
 What settles it: observe an authorized first pairing to this HomePod under the restrictive rule, including the required user interaction and resulting credential storage, then verify a fresh session using those credentials. Do not infer those steps from a pair-verify-only capture.
 
+### 19. Whether a receiver lets a sender rename it
+
+AirPlay has a request for it. Apple's private sender interface offers `setDeviceName:` for changing a receiver's configuration, and CoreMedia names the key `Device_Name` (measured 2026-12-26, F-146). It belongs in the `ConfigurationDictionary` of `POST /configure`, the request the Home app sends after `POST /pair-add` and `POST /pair-list`. One open receiver takes its name from there; the others examined ignore it and only report their own name in the answer (F-147).
+
+That open receiver took a new name from this library's transient pairing, and from a connection that had not paired at all (F-148). It checks no rights, so it does not show what a real receiver asks for. `POST /pair-add` needs a HomeKit administrator, and whether `/configure` does too is not known. No published source shows a real receiver accepting the name.
+
+What settles it: one `/configure` with only `Device_Name` over transient pairing to a real receiver, with its owner's consent, reading its service record before and after and then restoring the old name. A log of what the Home app sends when a speaker is renamed would show the complete request.
+
 ## Closed by the measurement
 
 These were open in the published record and are not open now.
