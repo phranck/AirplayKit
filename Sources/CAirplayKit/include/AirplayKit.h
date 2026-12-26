@@ -707,7 +707,7 @@ size_t pa_group_discard_held_audio(PAGroup *group);
  The receivers drop the seconds of audio they already hold and play silence in
  their place, or the audio again. Keep writing whilst muted: the programme goes
  on, every frame keeps the moment it is heard at, and `pa_group_get_latency` does
- not change. Sound returns after about half a second, which is the lead a
+ not change. Sound returns after about three quarters of a second, which is the lead a
  receiver is given. These times were measured with simulated receivers. How
  quickly a real speaker follows is not tested yet.
 

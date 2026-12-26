@@ -222,7 +222,7 @@ The fields that write-ups attach to this request sort themselves once a receiver
 | `isMedia` | Read by neither receiver, although Apple's sender sends it | Likewise |
 | `clientID` | Appears in no implementation and no capture | Likewise |
 
-That a buffered stream ignores the latencies is true of that receiver and not of a Sonos. A Sonos plays a buffered stream later than its anchor when the SETUP names them (F-154), so a sender leaves them out there.
+That a buffered stream ignores the latencies is true of that receiver and not of a Sonos. A Sonos most likely plays a buffered stream later than its anchor when the SETUP names them (F-154), so a sender leaves them out there.
 
 What sits at the connection level is a separate `streamConnections` key inside that same dictionary (reported confirmed, same source). Whether `clientID` is a field of any SETUP is open: sending it and watching for a rejection costs one request.
 

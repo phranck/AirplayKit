@@ -234,7 +234,7 @@ package struct Session {
         // Only the realtime path has the sender open a control port of its own;
         // on the buffered path the receiver names both and TCP does the rest.
         // The latencies belong to a live feed as well. On a buffered stream a
-        // Sonos adds one to the anchor and plays that much later (F-154).
+        // Sonos most likely adds one to the anchor and plays later (F-154).
         if kind == .realtime {
             stream["controlPort"] = 0
             stream["latencyMin"] = 11025

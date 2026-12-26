@@ -306,8 +306,8 @@ final class GroupLatencyTests: XCTestCase {
         startAndRunDry()
         Thread.sleep(forTimeInterval: 6)
 
-        // Silence goes out at a quarter of the speed, so a lead of 1.75 seconds lasts for more than two.
-        XCTAssertTrue((2...4).contains(receiver.requests("ANCHOR").count))
+        // Silence goes out at a quarter of the speed, so the 1.25 seconds above the least lead last for more than one and a half.
+        XCTAssertTrue((2...5).contains(receiver.requests("ANCHOR").count))
         XCTAssertTrue(group.isRunning)
     }
 

@@ -52,9 +52,9 @@ package final class AirPlayGroupSender {
 
      A frame sent later than this may come too late to be heard, so the group
      takes a fresh timeline. Another sender saw a Sonos lose the start or play
-     late where an anchor was too close (F-154).
+     late where an anchor was less than this ahead (F-154).
      */
-    static let leastLead: TimeInterval = 0.5
+    static let leastLead: TimeInterval = 0.75
 
     /// As many packets as fit into the longest lead a timeline has.
     private static let mostSent = Int((AirPlaySender.anchorLead / ALACFrame.packetDuration).rounded(.up))
