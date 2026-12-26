@@ -66,10 +66,11 @@ final class GroupMuteTests: XCTestCase {
                         Thread.sleep(forTimeInterval: 0.002)
                         continue
                     }
-                    number += 1
                     var samples = [Int16](repeating: 0, count: ALACFrame.framesPerPacket * ALACFrame.channelCount)
-                    samples[0] = number
-                    _ = samples.withUnsafeBufferPointer { group.write($0) }
+                    samples[0] = number + 1
+                    // A group that is over takes nothing more.
+                    guard samples.withUnsafeBufferPointer({ group.write($0) }) == .taken else { return }
+                    number += 1
                 }
             }
         }
