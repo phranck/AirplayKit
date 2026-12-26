@@ -96,9 +96,33 @@ public final class AirPlayGroup {
     /// Discards audio not yet sent to group members, such as the end of a replaced programme.
     ///
     /// As at the start, half a second of audio has to be written before it goes out again. Until then
-    /// the group sends silence and ``latency`` is `nil`.
+    /// the group sends silence and ``latency`` is `nil`. Audio the receivers already hold is still
+    /// heard, unless the group is muted: then it does not come back when the group is unmuted.
     @discardableResult
     public func discardHeldAudio() -> Int { heldSender()?.discardHeldAudio() ?? 0 }
+
+    /// Whether the group is muted. A new group is not.
+    public var isMuted: Bool { heldSender()?.isMuted ?? false }
+
+    /// Silences every receiver at once, or lets the group be heard again.
+    ///
+    /// The receivers drop the seconds of audio they already hold and play silence in their place, or
+    /// the audio again. Keep writing whilst muted: the programme goes on, every frame keeps the moment
+    /// it is heard at, and ``latency`` does not change. Sound returns after about a quarter of a second,
+    /// which is the lead a receiver is given. These times were measured with simulated receivers. How
+    /// quickly a real speaker follows is not tested yet.
+    ///
+    /// No receiver's volume is changed, so none stays silent once it has left the group. A receiver
+    /// that joins a muted group starts silent. The call does not wait for the receivers, and may be
+    /// repeated as quickly as wanted. The last one counts.
+    ///
+    /// - Parameter muted: Whether the group is to be silent. Asking for the present state does nothing.
+    /// - Throws: ``AirPlayError/sessionEnded`` once the group has ended.
+    public func setMuted(_ muted: Bool) throws {
+        guard let sender = heldSender() else { throw AirPlayError.sessionEnded }
+        do { try sender.setMuted(muted) }
+        catch { throw Self.publicError(error) }
+    }
 
     /// A transport or receiver failure that ended the group, if one was observed.
     /// While the group runs, why the last receiver could not be added.

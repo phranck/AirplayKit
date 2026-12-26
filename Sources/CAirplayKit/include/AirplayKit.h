@@ -695,9 +695,36 @@ bool pa_group_get_latency(PAGroup *group, double *seconds);
  Discards frames still buffered for the group and returns their count.
 
  As at the start, half a second of audio has to be written before it goes out
- again. Until then the group sends silence and has no latency to tell.
+ again. Until then the group sends silence and has no latency to tell. Audio the
+ receivers already hold is still heard, unless the group is muted: then it does
+ not come back when the group is unmuted.
  */
 size_t pa_group_discard_held_audio(PAGroup *group);
+
+/**
+ Silences every receiver of the group at once, or lets it be heard again.
+
+ The receivers drop the seconds of audio they already hold and play silence in
+ their place, or the audio again. Keep writing whilst muted: the programme goes
+ on, every frame keeps the moment it is heard at, and `pa_group_get_latency` does
+ not change. Sound returns after about a quarter of a second, which is the lead a
+ receiver is given. These times were measured with simulated receivers. How
+ quickly a real speaker follows is not tested yet.
+
+ No receiver's volume is changed, so none stays silent once it has left the
+ group. A receiver that joins a muted group starts silent. Safe to call from any
+ thread, and as quickly as wanted. The last call counts. It takes the same lock
+ as `pa_group_write` and waits for no receiver.
+
+ @param group  The group.
+ @param muted  Whether it is to be silent. Asking for the present state does nothing.
+ @return PAResultOK, PAResultSessionEnded once the group has ended, or
+         PAResultInvalidArgument without a group.
+ */
+PAResult pa_group_set_muted(PAGroup *group, bool muted);
+
+/** Whether the group is muted. A new group is not. */
+bool pa_group_is_muted(PAGroup *group);
 
 /** Reads one member's last known volume, from 0 to 1. */
 bool pa_group_get_volume(PAGroup *group, const char *identifier, float *volume);

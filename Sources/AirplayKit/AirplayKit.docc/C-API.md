@@ -52,6 +52,8 @@ These functions write UTF-8 into a caller-owned buffer and return the complete b
 - `pa_group_held_frames`: Read the number of frames waiting in the group buffer.
 - `pa_group_get_latency`: Read how many seconds from now a frame written now is heard.
 - `pa_group_discard_held_audio`: Drop frames still buffered for the group when the audio source changes.
+- `pa_group_set_muted`: Silence every receiver at once, or let the group be heard again, without changing a volume.
+- `pa_group_is_muted`: Check whether the group is muted.
 - `pa_group_get_volume`: Read one member's last known level.
 - `pa_group_set_volume`: Set one member's own level.
 - `pa_group_set_volume_all`: Set every current member's own level.
