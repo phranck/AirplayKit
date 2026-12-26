@@ -31,6 +31,9 @@ final class GroupMuteTests: XCTestCase {
     /// The lead a receiver is promised, and the time to tell it.
     private static let soundReturns = AirPlayGroupSender.leastLead + 0.15
 
+    /// What the packets of a second source count on from.
+    private static let newSource = 10_000
+
     private static let brisk = AirPlayGroupSender.Patience(minimum: 0.1, silent: 0.2, clock: 0.3,
                                                            anchor: 1, retry: 0.05)
 
@@ -58,9 +61,10 @@ final class GroupMuteTests: XCTestCase {
         private let lock = NSLock()
         private var playing = true
 
-        init(for group: AirPlayGroupSender) {
+        /// @param last The number before the first packet, so that two sources can be told apart.
+        init(for group: AirPlayGroupSender, after last: Int = 0) {
             Thread.detachNewThread { [weak self] in
-                var number: Int16 = 0
+                var number = Int16(last)
                 while self?.isPlaying == true {
                     guard group.heldFrames < AirPlaySender.primeFrames + 4 * ALACFrame.framesPerPacket else {
                         Thread.sleep(forTimeInterval: 0.002)
@@ -259,6 +263,18 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertGreaterThan(slow.blocks.count, 0)
     }
 
+    /**
+     When a slow receiver took the last change asked for.
+
+     How long its answers take depends on the machine. How many it had to give does
+     not: the one it was at and the last, and none for the changes in between.
+     */
+    private func lastChange(of receiver: SimulatedReceiver, after asked: Double, _ name: String) throws -> Double {
+        let changes = receiver.requests(name).filter { $0.at > asked }
+        XCTAssertLessThanOrEqual(changes.count, 2, "changes that no longer count were sent")
+        return max(asked, changes.last?.at ?? asked)
+    }
+
     func testQuickTogglingEndsAsAskedOnASlowReceiver() throws {
         let speaker = try receiver("speaker") { request in
             if request == "ANCHOR" || request == "FLUSHBUFFERED" { Thread.sleep(forTimeInterval: 0.03) }
@@ -272,7 +288,8 @@ final class GroupMuteTests: XCTestCase {
         }
         let muted = uptime
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).last).at - muted, Self.promptly)
+        let flush = try lastChange(of: speaker, after: muted, "FLUSHBUFFERED")
+        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).last).at - flush, Self.promptly)
 
         for index in 0..<21 {
             try group.setMuted(index % 2 == 1)
@@ -280,7 +297,9 @@ final class GroupMuteTests: XCTestCase {
         }
         let unmuted = uptime
         XCTAssertTrue(wait { (self.sounds(of: speaker).last?.at ?? 0) > unmuted + 0.5 })
-        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).first { $0.at > unmuted }).at - unmuted, Self.soundReturns)
+        let anchor = try lastChange(of: speaker, after: unmuted, "ANCHOR")
+        let due = max(anchor, unmuted + AirPlayGroupSender.leastLead)
+        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).first { $0.at > unmuted }).at - due, Self.promptly)
         assertInPlace(sounds(of: speaker))
 
         let blocks = speaker.blocks
@@ -304,7 +323,7 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(sounds(of: good).last).at - asked, Self.promptly)
     }
 
-    func testAReceiverThatRefusesTheFlushStaysAndIsSilentSoon() throws {
+    func testAReceiverThatRefusesTheFlushStaysAndPlaysNothingAtAWrongTime() throws {
         let speaker = try receiver("speaker") { $0 == "FLUSHBUFFERED" ? 455 : 200 }
         try play(on: [speaker])
 
@@ -312,8 +331,66 @@ final class GroupMuteTests: XCTestCase {
         try group.setMuted(true)
         Thread.sleep(forTimeInterval: 1)
 
-        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).last).at - asked, Self.soundReturns)
+        XCTAssertLessThan(try XCTUnwrap(sounds(of: speaker).last).at - asked, Self.promptly)
+        assertInPlace(sounds(of: speaker))
+
+        let again = uptime
+        try group.setMuted(false)
+        XCTAssertTrue(wait { (self.sounds(of: speaker).last?.at ?? 0) > again + 0.5 })
+        assertInPlace(sounds(of: speaker))
         XCTAssertEqual(group.memberIDs, ["speaker"])
+    }
+
+    func testAudioDiscardedWhilstMutedIsNotHeardAfterwards() throws {
+        let speaker = try receiver("speaker")
+        try play(on: [speaker])
+        try group.setMuted(true)
+        let muted = uptime
+        programme?.stop()
+        Thread.sleep(forTimeInterval: 0.1)
+
+        _ = group.discardHeldAudio()
+        programme = Programme(for: group, after: Self.newSource)
+        XCTAssertTrue(wait { self.group.latency != nil })
+        let latency = try XCTUnwrap(group.latency)
+        try group.setMuted(false)
+        XCTAssertEqual(try XCTUnwrap(group.latency), latency, accuracy: 0.1)
+        XCTAssertTrue(wait { (self.sounds(of: speaker).last?.number ?? 0) > Self.newSource + 20 })
+
+        let after = sounds(of: speaker).filter { $0.at > muted + Self.promptly }
+        XCTAssertEqual(after.filter { $0.number <= Self.newSource }.count, 0, "the old source is heard")
+        XCTAssertEqual(after.first?.number, Self.newSource + 1)
+        assertInPlace(after)
+    }
+
+    func testAReceiverJoinsWhilstTheGroupIsToggledAllTheTime() throws {
+        let first = try receiver("first")
+        let slow = try receiver("slow") { request in
+            if request == "ANCHOR" { Thread.sleep(forTimeInterval: 0.2) }
+            return 200
+        }
+        try play(on: [first])
+        let joined = expectation(description: "joined")
+        let group = self.group!
+        Thread.detachNewThread {
+            do { try group.add(slow.endpoint) } catch { XCTFail("not added: \(error)") }
+            joined.fulfill()
+        }
+        // Pairing comes first, and its arithmetic alone can take the macOS runner more than eight seconds.
+        XCTAssertTrue(wait(60) { slow.requests("SETPEERS").count > 0 }, "never got as far as joining")
+        for index in 0..<40 {
+            try group.setMuted(index % 2 == 0)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertEqual(group.memberIDs, ["first", "slow"], "kept out by the toggling")
+        wait(for: [joined], timeout: 8)
+
+        let asked = uptime
+        XCTAssertTrue(wait { (self.sounds(of: slow).last?.at ?? 0) > asked + 0.5 })
+        let here = sounds(of: first).filter { $0.at > asked }, there = sounds(of: slow).filter { $0.at > asked }
+        assertInPlace(there)
+        let shared = try XCTUnwrap(there.first)
+        XCTAssertEqual(try XCTUnwrap(here.first { $0.number == shared.number }).at, shared.at, accuracy: 0.001)
     }
 
     func testAMutedGroupStaysSilentOnAFreshTimeline() throws {

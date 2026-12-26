@@ -83,7 +83,7 @@ package final class AirPlayGroupSender {
     private var joiner: GroupMember?
     private var timeline: GroupTimeline?
 
-    /// Moves with every new timeline, so a join can tell that its anchor went stale.
+    /// Moves with every fresh timeline, so a join can tell that its anchor went stale.
     private var timelineRevision = 0
     private var nextFrame: UInt64 = 0
 
@@ -191,11 +191,14 @@ package final class AirPlayGroupSender {
 
      What follows usually takes a moment to come. Silence goes out at full speed
      until then, so the timeline keeps its lead and the new audio has no holes.
+     Whilst muted, what went out has not been heard, so it is thrown away as well.
      */
     package func discardHeldAudio() -> Int {
         state.lock()
         defer { state.unlock() }
         priming = true
+        // As silence rather than nothing, so what follows keeps its moment.
+        if muted { sent = sent.map { _ in Self.silence } }
         return ring.drain() / ALACFrame.channelCount
     }
 
@@ -227,22 +230,30 @@ package final class AirPlayGroupSender {
      The packets keep the moments they are heard at and get new places in the
      stream. A receiver may drop everything before the place a flush names, so
      using the old places again would lose the packets that are sent now.
+
+     They start as far behind the last packet on the timeline as they are ahead of
+     now. So the anchor alone puts everything sent before into the past, for a
+     receiver that refuses the flush.
      */
     private func resendWhatIsAhead() {
         // With less left than that, the pump is about to take a fresh timeline.
         guard let timeline, let lead, lead >= Self.leastLead else { return }
         let again = sent.suffix(Int((lead - Self.leastLead) / ALACFrame.packetDuration))
+        let ahead = lead - Double(again.count) * ALACFrame.packetDuration
+        let skipped = Int((ahead / ALACFrame.packetDuration).rounded(.up))
         let mapping = GroupTimeline(baseSeconds: timeline.baseSeconds
-                                    - Double(again.count) * ALACFrame.packetDuration,
+                                    - Double(again.count + skipped) * ALACFrame.packetDuration,
                                     sampleRate: ALACFrame.sampleRate)
-        guard let anchor = mapping.anchor(forFrame: nextFrame) else { return }
+        let firstFrame = nextFrame &+ UInt64(skipped * ALACFrame.framesPerPacket)
+        guard let anchor = mapping.anchor(forFrame: firstFrame) else { return }
         self.timeline = mapping
-        timelineRevision += 1
         let packets = again.map { muted ? Self.silence : $0 }
         for member in members {
             member.restart(at: anchor, clockIdentifier: timing.clockIdentifier, with: packets)
         }
-        nextFrame &+= UInt64(packets.count * ALACFrame.framesPerPacket)
+        // It gets this anchor after the one it is being asked to accept, so it need not start over.
+        joiner?.restart(at: anchor, clockIdentifier: timing.clockIdentifier, with: packets)
+        nextFrame = firstFrame &+ UInt64(packets.count * ALACFrame.framesPerPacket)
     }
 
     package var groupID: String { timing.groupUUID }

@@ -227,7 +227,7 @@ A range flush cannot silence a receiver at once. In shairport-sync it waits unti
 AirplayKit mutes a group with the sequence Apple's sender uses at a track change (F-058):
 
 1. `FLUSHBUFFERED` without `flushFromSeq`, up to the next sequence number.
-2. `SETRATEANCHORTIME` at `rate: 1`, a quarter of a second ahead.
+2. `SETRATEANCHORTIME` at `rate: 1`, a quarter of a second ahead. Its `rtpTime` skips at least as much, so the old blocks lie in the past even for a receiver that refused the flush.
 3. The stretch the receiver has just dropped, as silence or as audio, in new blocks. The sequence and the nonce go on counting, because a nonce must never be used twice.
 
 Every sample keeps the moment it is heard at. Only its `rtpTime` differs.
