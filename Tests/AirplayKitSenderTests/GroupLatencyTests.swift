@@ -110,14 +110,22 @@ final class GroupLatencyTests: XCTestCase {
 
     func testEveryAnswerDuringSteadyWritingIsWhenTheSampleIsHeard() throws {
         startPlaying()
-        let began = clockNow
-        var written = 0
+        // Every write ends with a packet. The rest of one would wait for the next write, which a busy machine delays.
+        write(frames: ALACFrame.framesPerPacket - AirPlaySender.primeFrames % ALACFrame.framesPerPacket)
         let answers = try (0..<100).map { _ in
             Thread.sleep(forTimeInterval: 0.01)
-            // As much as the clock demands, because a busy machine sleeps longer and would starve the group.
-            let due = Int((clockNow - began) * Double(ALACFrame.sampleRate)) - written
-            written += due
-            return try ask(afterWriting: due)
+            return try ask(afterWriting: ALACFrame.framesPerPacket)
+        }
+        for answer in answers { try assertHeard(answer) }
+    }
+
+    func testTheAnswerIsRightWhenAudioArrivesJustBeforeSilenceWouldGoOut() throws {
+        startPlaying()
+        _ = group.discardHeldAudio()
+        let answers = try (0..<80).map { _ in
+            // About as long as the group waits for audio before it sends silence.
+            Thread.sleep(forTimeInterval: Double.random(in: 0.028...0.036))
+            return try ask(afterWriting: ALACFrame.framesPerPacket)
         }
         for answer in answers { try assertHeard(answer) }
     }

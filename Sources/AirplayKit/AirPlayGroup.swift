@@ -86,6 +86,7 @@ public final class AirPlayGroup {
     /// How many seconds from now a frame written now is heard.
     ///
     /// It takes in everything the group buffers and changes with it, so ask again whilst playing.
+    /// It holds as long as writing goes on without a gap that uses up what is buffered.
     /// `nil` before enough audio was written for it to start going out, and once the group has ended.
     public var latency: TimeInterval? { heldSender()?.latency }
 

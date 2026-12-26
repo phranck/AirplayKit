@@ -606,19 +606,22 @@ package final class AirPlayGroupSender {
 
         while isRunning {
             var filled = false
-            if hasPrimed() {
+            let primed = hasPrimed()
+            if primed {
                 let until = ProcessInfo.processInfo.systemUptime + ALACFrame.packetDuration * 4
                 while !filled, isRunning, ProcessInfo.processInfo.systemUptime < until {
                     filled = take(&packet)
                     if !filled { Thread.sleep(forTimeInterval: 0.001) }
                 }
             }
-            if !filled { for index in packet.indices { packet[index] = 0 } }
-
             // Handed over under the lock, so that a receiver joining at this
             // moment gets either this packet or the next one as its first.
             var lost: [(member: GroupMember, error: Error)] = []
             state.lock()
+            // Audio may have come since the last look, and silence before it would delay it by a packet.
+            if !filled, !(primed && ring.read(into: &packet)) {
+                for index in packet.indices { packet[index] = 0 }
+            }
             for member in members {
                 do { try member.write(packet) }
                 catch { lost.append((member, error)) }

@@ -18,7 +18,7 @@ case .ended: group.dissolve()
 
 Frames are interleaved signed 16 bit stereo PCM at 44100 Hz. All members receive the same samples at positions on one media timeline. The group has one bounded input buffer; ``AirPlayGroup/heldFrames`` reports what remains in it.
 
-To play on the computer itself at the same time, delay its output until the speakers play the same frame. ``AirPlayGroup/latency`` says how many seconds from now a frame written now is heard, from the shared timeline and everything still buffered. It is `nil` until half a second of audio has been written and starts to go out. It changes with what is buffered and when the group starts a fresh timeline, so read it again whilst playing. It describes the time the receivers are told to play a frame, not a measurement of the sound in the room.
+To play on the computer itself at the same time, delay its output until the speakers play the same frame. ``AirPlayGroup/latency`` says how many seconds from now a frame written now is heard, from the shared timeline and everything still buffered. It is `nil` until half a second of audio has been written and starts to go out. It changes with what is buffered and when the group starts a fresh timeline, so read it again whilst playing. It holds as long as writing goes on without a gap that uses up what is buffered. It describes the time the receivers are told to play a frame, not a measurement of the sound in the room.
 
 When changing audio sources, ``AirPlayGroup/discardHeldAudio()`` drops frames still buffered for the old source. Audio already sent to receivers cannot be recalled.
 

@@ -676,7 +676,8 @@ size_t pa_group_held_frames(PAGroup *group);
 
  For a caller that also plays on the computer itself and has to delay that by as
  much. It takes in everything the group buffers and changes with it, so ask
- again whilst playing. Safe to call from any thread. It takes the same lock as
+ again whilst playing. It holds as long as writing goes on without a gap that
+ uses up what is buffered. Safe to call from any thread. It takes the same lock as
  `pa_group_write` and waits for no receiver.
 
  @param group    The group.
