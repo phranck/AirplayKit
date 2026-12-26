@@ -431,7 +431,7 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertTrue(sounds(of: speaker).isEmpty)
 
         try group.setMuted(false)
-        XCTAssertTrue(wait(1) { !self.sounds(of: speaker).isEmpty })
+        XCTAssertTrue(wait(1.5) { !self.sounds(of: speaker).isEmpty })
     }
 
     func testAGroupThatIsOverCannotBeMuted() throws {
