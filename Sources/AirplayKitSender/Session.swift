@@ -225,8 +225,6 @@ package struct Session {
             "shk": audioKey,
             "isMedia": true,
             "audioMode": "default",
-            "latencyMin": Self.leastLatency,
-            "latencyMax": 88200,
             "supportsDynamicStreamID": false,
             // The numeric session identifier rather than a separate random
             // string, and a receiver refuses the whole request without it.
@@ -235,8 +233,12 @@ package struct Session {
 
         // Only the realtime path has the sender open a control port of its own;
         // on the buffered path the receiver names both and TCP does the rest.
+        // The latencies belong to a live feed as well. On a buffered stream a
+        // Sonos adds one to the anchor and plays that much later (F-154).
         if kind == .realtime {
             stream["controlPort"] = 0
+            stream["latencyMin"] = 11025
+            stream["latencyMax"] = 88200
         }
 
         let reply = try connection.send(RTSPRequest(method: "SETUP",
@@ -391,9 +393,6 @@ package struct Session {
 
         return UInt16(value)
     }
-
-    /// The shortest latency a receiver is told to expect, in frames. Both known senders name a quarter of a second.
-    static let leastLatency = 11025
 
     static let propertyListType = "application/x-apple-binary-plist"
 

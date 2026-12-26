@@ -179,8 +179,8 @@ The second SETUP carries a `streams` array holding one dictionary per stream. Fo
 | `sr` | integer | 44100 | Sample rate. |
 | `shk` | data | 32 bytes | The audio key. See below. |
 | `controlPort` | integer | | The sender's UDP control port. |
-| `latencyMin` | integer | 11025 | Minimum acceptable latency in frames. |
-| `latencyMax` | integer | 88200 | Maximum acceptable latency in frames. |
+| `latencyMin` | integer | 11025 | Minimum acceptable latency in frames. Realtime only. |
+| `latencyMax` | integer | 88200 | Maximum acceptable latency in frames. Realtime only. |
 | `isMedia` | boolean | true | |
 | `supportsDynamicStreamID` | boolean | false | |
 | `streamConnectionID` | integer | the session id | The numeric RTSP session identifier, not a separate string. |
@@ -221,6 +221,8 @@ The fields that write-ups attach to this request sort themselves once a receiver
 | `streamConnectionID`, `supportsDynamicStreamID` | Read, and not gated behind any feature bit | Read, likewise |
 | `isMedia` | Read by neither receiver, although Apple's sender sends it | Likewise |
 | `clientID` | Appears in no implementation and no capture | Likewise |
+
+That a buffered stream ignores the latencies is true of that receiver and not of a Sonos. A Sonos plays a buffered stream later than its anchor when the SETUP names them (F-154), so a sender leaves them out there.
 
 What sits at the connection level is a separate `streamConnections` key inside that same dictionary (reported confirmed, same source). Whether `clientID` is a field of any SETUP is open: sending it and watching for a rejection costs one request.
 

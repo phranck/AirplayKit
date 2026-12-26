@@ -116,6 +116,15 @@ final class GroupLatencyTests: XCTestCase {
         XCTAssertTrue(wait { group.heldFrames == 0 }, "never ran dry")
     }
 
+    func testTheReceiverIsAskedForNoDelayOfItsOwn() throws {
+        // A Sonos plays a buffered stream later than its anchor by the delay named here, which no answer knows of.
+        let bodies = receiver.requests("SETUP").compactMap { $0.body as? [String: Any] }
+        let stream = try XCTUnwrap(bodies.compactMap { $0["streams"] as? [[String: Any]] }.first?.first)
+        XCTAssertEqual(stream["type"] as? Int, 103)
+        XCTAssertNil(stream["latencyMin"])
+        XCTAssertNil(stream["latencyMax"])
+    }
+
     func testThereIsNoAnswerUntilTheBufferedAudioGoesOut() {
         XCTAssertNil(group.latency)
         write(frames: AirPlaySender.primeFrames - 1)

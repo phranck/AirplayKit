@@ -50,10 +50,11 @@ package final class AirPlayGroupSender {
     /**
      The least time between now and the moment the next frame is heard.
 
-     It is the shortest latency a receiver is told to expect. A frame sent later
-     than this may come too late to be heard, so the group takes a fresh timeline.
+     A frame sent later than this may come too late to be heard, so the group
+     takes a fresh timeline. Another sender saw a Sonos lose the start or play
+     late where an anchor was too close (F-154).
      */
-    static let leastLead = Double(Session.leastLatency) / Double(ALACFrame.sampleRate)
+    static let leastLead: TimeInterval = 0.5
 
     /// As many packets as fit into the longest lead a timeline has.
     private static let mostSent = Int((AirPlaySender.anchorLead / ALACFrame.packetDuration).rounded(.up))
