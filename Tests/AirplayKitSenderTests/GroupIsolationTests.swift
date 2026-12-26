@@ -32,13 +32,49 @@ final class GroupIsolationTests: XCTestCase {
         }
     }
 
-    override func setUpWithError() throws { timingPeer = try SimulatedTimingPeer() }
+    /**
+     Notes when the machine left this process standing.
+
+     It has nothing to do with the group, so a group that holds itself up does not
+     hold it up. Only what stops every thread stops this one too.
+     */
+    private final class Heartbeat {
+        private let stalls = Shared<[ClosedRange<TimeInterval>]>([])
+        private let beating = Shared(true)
+
+        init() {
+            Thread.detachNewThread { [stalls, beating] in
+                var last = ProcessInfo.processInfo.systemUptime
+                while beating.value {
+                    Thread.sleep(forTimeInterval: ALACFrame.packetDuration)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - last > 0.05 { stalls.change { $0.append(last...now) } }
+                    last = now
+                }
+            }
+        }
+
+        func stop() { beating.change { $0 = false } }
+
+        /// How much of a stretch of time the machine was standing.
+        func stalled(between start: TimeInterval, and end: TimeInterval) -> TimeInterval {
+            stalls.value.reduce(0) { $0 + max(0, min($1.upperBound, end) - max($1.lowerBound, start)) }
+        }
+    }
+
+    private var heartbeat: Heartbeat!
+
+    override func setUpWithError() throws {
+        timingPeer = try SimulatedTimingPeer()
+        heartbeat = Heartbeat()
+    }
 
     override func tearDown() {
         // First the receivers, so that one that answers nothing holds nobody up.
         receivers.forEach { $0.hangUp() }
         group?.close()
         timingPeer.close()
+        heartbeat.stop()
         group = nil
         receivers = []
     }
@@ -97,7 +133,10 @@ final class GroupIsolationTests: XCTestCase {
                 return XCTFail("the sequence breaks after block \(index)", file: file, line: line)
             }
         }
-        let gap = zip(blocks, blocks.dropFirst()).map { $1.at - $0.at }.max() ?? 0
+        // The macOS runner now and then stops the whole process, which is not the group's pause.
+        let gap = zip(blocks, blocks.dropFirst()).map {
+            $1.at - $0.at - heartbeat.stalled(between: $0.at, and: $1.at)
+        }.max() ?? 0
         XCTAssertLessThan(gap, 0.5, "the audio paused", file: file, line: line)
     }
 

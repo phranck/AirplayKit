@@ -31,6 +31,10 @@ final class GroupMuteTests: XCTestCase {
     /// The lead a receiver is promised, and the time to tell it.
     private static let soundReturns = AirPlayGroupSender.leastLead + 0.15
 
+    /// The longest a join may take to get past pairing, whose arithmetic alone can take the macOS
+    /// runner more than eight seconds.
+    private static let pairing: TimeInterval = 60
+
     /// What the packets of a second source count on from.
     private static let newSource = 10_000
 
@@ -241,8 +245,15 @@ final class GroupMuteTests: XCTestCase {
 
     func testAMuteWhilstAReceiverIsJoiningSilencesItToo() throws {
         let first = try receiver("first")
+        // It thinks about its anchor until the group is muted, so the mute always falls into the join.
+        let thinking = DispatchSemaphore(value: 0), muted = DispatchSemaphore(value: 0)
         let slow = try receiver("slow") { request in
-            if request == "ANCHOR" { Thread.sleep(forTimeInterval: 0.4) }
+            if request == "ANCHOR" {
+                thinking.signal()
+                _ = muted.wait(timeout: .now() + 5)
+                // Muting brings it another anchor, which it takes at once.
+                muted.signal()
+            }
             return 200
         }
         try play(on: [first])
@@ -252,10 +263,11 @@ final class GroupMuteTests: XCTestCase {
             do { try group.add(slow.endpoint) } catch { XCTFail("not added: \(error)") }
             joined.fulfill()
         }
-        XCTAssertTrue(wait { slow.requests("SETPEERS").count > 0 })
+        XCTAssertEqual(thinking.wait(timeout: .now() + Self.pairing), .success, "never got as far as joining")
+        // Audible packets pile up for it meanwhile, and those must not be heard.
         Thread.sleep(forTimeInterval: 0.3)
-        XCTAssertEqual(slow.requests("ANCHOR").count, 0)
         try group.setMuted(true)
+        muted.signal()
         wait(for: [joined], timeout: 8)
         Thread.sleep(forTimeInterval: AirPlaySender.anchorLead + 0.5)
 
@@ -376,8 +388,7 @@ final class GroupMuteTests: XCTestCase {
             do { try group.add(slow.endpoint) } catch { XCTFail("not added: \(error)") }
             joined.fulfill()
         }
-        // Pairing comes first, and its arithmetic alone can take the macOS runner more than eight seconds.
-        XCTAssertTrue(wait(60) { slow.requests("SETPEERS").count > 0 }, "never got as far as joining")
+        XCTAssertTrue(wait(Self.pairing) { slow.requests("SETPEERS").count > 0 }, "never got as far as joining")
         for index in 0..<40 {
             try group.setMuted(index % 2 == 0)
             Thread.sleep(forTimeInterval: 0.1)

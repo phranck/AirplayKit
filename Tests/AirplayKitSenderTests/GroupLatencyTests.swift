@@ -26,6 +26,9 @@ final class GroupLatencyTests: XCTestCase {
         let asked: ClosedRange<Double>
     }
 
+    /// How far writing may fall behind before a run says nothing: half of what is buffered first.
+    private static let mostBehind = Double(AirPlaySender.primeFrames) / Double(ALACFrame.sampleRate) / 2
+
     private var receiver: SimulatedReceiver!
     private var timingPeer: SimulatedTimingPeer!
     private var group: AirPlayGroupSender!
@@ -126,7 +129,6 @@ final class GroupLatencyTests: XCTestCase {
     func testEveryAnswerDuringSteadyWritingIsWhenTheSampleIsHeard() throws {
         // An answer holds as long as writing goes on without a gap that uses up what is buffered. Whether it
         // did is read from the test's own clock alone, so a wrong answer cannot pass for a slow machine.
-        let mostBehind = Double(AirPlaySender.primeFrames) / Double(ALACFrame.sampleRate) / 2
         var behind: [Double] = []
         for attempt in 0..<5 {
             if attempt > 0 {
@@ -143,7 +145,7 @@ final class GroupLatencyTests: XCTestCase {
                 answer.asked.upperBound - began - Double(index) * ALACFrame.packetDuration
             }
             behind.append(try XCTUnwrap(late.max()))
-            guard behind[attempt] < mostBehind else { continue }
+            guard behind[attempt] < Self.mostBehind else { continue }
             for answer in answers { try assertHeard(answer) }
             return
         }
@@ -178,34 +180,62 @@ final class GroupLatencyTests: XCTestCase {
     }
 
     func testAudioAfterADiscardAndAPauseHasNoHolesAndTheSameLatency() throws {
+        // Pieces that come so late that the buffer runs out leave holes, and rightly so.
+        var behind: [Double] = []
+        for attempt in 0..<5 {
+            if attempt > 0 {
+                closeGroup()
+                try openGroup()
+            }
+            behind.append(try discardPauseAndWriteAgain())
+            if behind[attempt] < Self.mostBehind { return }
+        }
+        XCTFail("the machine never wrote steadily, but fell behind by \(behind) seconds")
+    }
+
+    /// @returns How far writing fell behind at most. From ``mostBehind`` on, nothing was checked.
+    private func discardPauseAndWriteAgain() throws -> Double {
         startPlaying()
         let before = try XCTUnwrap(group.latency)
         _ = group.discardHeldAudio()
         Thread.sleep(forTimeInterval: 1)
 
         // A player hands over about this much at a time.
-        let packets = 10
+        let packets = 10, pieces = 50
         let first = lastNumber + 1
         let began = clockNow
-        for index in 0..<50 {
-            let due = began + Double(index * packets) * ALACFrame.packetDuration
-            Thread.sleep(forTimeInterval: max(0, due - clockNow))
+        func due(_ piece: Int) -> Double { began + Double(piece * packets) * ALACFrame.packetDuration }
+        var late: [Double] = []
+        for piece in 0..<pieces {
+            Thread.sleep(forTimeInterval: max(0, due(piece) - clockNow))
             for _ in 0..<packets { write(frames: ALACFrame.framesPerPacket) }
+            late.append(clockNow - due(piece))
         }
         let last = lastNumber
+        let asked = clockNow
         let after = try XCTUnwrap(group.latency)
-        XCTAssertGreaterThan(after, before - 0.25)
-        // The whole lead, what is gathered first, and the piece that completed it.
+        let answered = clockNow
+        let behind = try XCTUnwrap(late.max())
+        guard behind < Self.mostBehind else { return behind }
+
+        // Counted from when the last piece was due, so it does not matter how late the question was.
+        XCTAssertGreaterThan(after + answered - due(pieces - 1), before - 0.25)
+        // The whole lead, what is gathered first, and the piece that completed it. Audio starts to go out
+        // with that piece, so its delay stays in the latency once the later pieces are on time again.
+        let completing = (AirPlaySender.primeFrames - 1) / (packets * ALACFrame.framesPerPacket)
         let most = AirPlaySender.primeFrames + packets * ALACFrame.framesPerPacket
-        XCTAssertLessThan(after, AirPlaySender.anchorLead + Double(most) / Double(ALACFrame.sampleRate) + 0.001)
+        XCTAssertLessThan(after + asked - due(pieces - 1),
+                          AirPlaySender.anchorLead + Double(most) / Double(ALACFrame.sampleRate)
+                              + late[completing] + 0.001)
 
         XCTAssertTrue(wait { receiver.blocks.contains { $0.marks.contains { $0.value == last } } })
         let frames = receiver.blocks.flatMap(\.marks).filter { $0.value >= first }.map(\.frame)
-        XCTAssertEqual(frames.count, 50 * packets)
+        XCTAssertEqual(frames.count, pieces * packets)
         for (one, next) in zip(frames, frames.dropFirst()) {
             XCTAssertEqual(Int(next) - Int(one), ALACFrame.framesPerPacket)
         }
         XCTAssertEqual(receiver.requests("ANCHOR").count, 1)
+        return behind
     }
 
     func testTheAnswerIsRightAfterAnUnderrun() throws {
