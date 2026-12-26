@@ -671,7 +671,32 @@ bool pa_group_is_running(PAGroup *group);
 /** Frames accepted but not yet sent to the receivers. */
 size_t pa_group_held_frames(PAGroup *group);
 
-/** Discards frames still buffered for the group and returns their count. */
+/**
+ Reads how many seconds from now a frame written now is heard.
+
+ For a caller that also plays on the computer itself and has to delay that by as
+ much. It takes in everything the group buffers and changes with it, so ask
+ again whilst playing. It holds as long as writing goes on without a gap that
+ uses up what is buffered. After a longer gap the group starts a fresh timeline,
+ about two seconds ahead, so that nothing is sent too late to be heard. The answer
+ is never in the past. Safe to call from any thread. It takes the same lock as
+ `pa_group_write` and waits for no receiver.
+
+ @param group    The group.
+ @param seconds  Where to write the seconds. Left alone where there is no answer.
+ @return Whether there is an answer. There is none before enough audio was
+         written for it to start going out, at the start and after a discard, for
+         the moment before a fresh
+         timeline starts, nor once the group has ended.
+ */
+bool pa_group_get_latency(PAGroup *group, double *seconds);
+
+/**
+ Discards frames still buffered for the group and returns their count.
+
+ As at the start, half a second of audio has to be written before it goes out
+ again. Until then the group sends silence and has no latency to tell.
+ */
 size_t pa_group_discard_held_audio(PAGroup *group);
 
 /** Reads one member's last known volume, from 0 to 1. */

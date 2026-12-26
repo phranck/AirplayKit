@@ -49,6 +49,12 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(CAirplayKit.pa_group_discard_held_audio(nil), 0)
     }
 
+    func testAnAbsentGroupHasNoLatency() {
+        var latency = -1.0
+        XCTAssertFalse(CAirplayKit.pa_group_get_latency(nil, &latency))
+        XCTAssertEqual(latency, -1)
+    }
+
     func testReceiverEventPreservesTheBodyAndNamesAPropertyListCommand() throws {
         let body = try PropertyListSerialization.data(fromPropertyList: ["type": "updateInfo", "value": ["x": 1]],
                                                       format: .binary, options: 0)

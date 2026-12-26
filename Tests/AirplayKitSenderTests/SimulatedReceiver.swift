@@ -86,6 +86,9 @@ final class SimulatedReceiver {
         let nonce: UInt64
         let opened: Bool
         let at: TimeInterval
+
+        /// The left samples that are not silent, by the frame of the timeline they sit on.
+        let marks: [(frame: UInt32, value: Int16)]
     }
 
     let id: String
@@ -280,12 +283,25 @@ final class SimulatedReceiver {
         let sealed = try? ChaChaPoly.SealedBox(
             nonce: .init(data: Data(repeating: 0, count: 4) + Data(block[(end - 8)...])),
             ciphertext: Data(block[12..<(end - 24)]), tag: Data(block[(end - 24)..<(end - 8)]))
-        let opened = sealed.flatMap {
+        let payload = sealed.flatMap {
             try? ChaChaPoly.open($0, using: key, authenticating: Data(block[4..<12]))
-        } != nil
-        let taken = Block(sequence: UInt32(number(0..<4)) & 0x7F_FFFF, timestamp: UInt32(number(4..<8)),
-                          nonce: nonce, opened: opened, at: uptime)
+        }
+        let timestamp = UInt32(number(4..<8))
+        let marks = Self.leftSamples(in: [UInt8](payload ?? Data())).enumerated()
+            .filter { $0.element != 0 }
+            .map { (frame: timestamp &+ UInt32($0.offset), value: $0.element) }
+        let taken = Block(sequence: UInt32(number(0..<4)) & 0x7F_FFFF, timestamp: timestamp,
+                          nonce: nonce, opened: payload != nil, at: uptime, marks: marks)
         locked { seenBlocks.append(taken) }
+    }
+
+    /// Reads the left channel of an uncompressed ALAC frame, whose samples begin after 23 bits.
+    private static func leftSamples(in payload: [UInt8]) -> [Int16] {
+        guard payload.count >= 7 else { return [] }
+        return stride(from: 2, to: payload.count - 4, by: 4).map { at in
+            let bits = UInt32(payload[at]) << 16 | UInt32(payload[at + 1]) << 8 | UInt32(payload[at + 2])
+            return Int16(bitPattern: UInt16(truncatingIfNeeded: bits >> 1))
+        }
     }
 
     private static func request(in bytes: inout Data) -> (method: String, sequence: String, body: Data)? {
