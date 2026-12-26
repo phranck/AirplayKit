@@ -277,11 +277,12 @@ final class GroupLatencyTests: XCTestCase {
         closeGroup()
         try openGroup(anchorTakes: 0.6)
         startAndRunDry()
-        Thread.sleep(forTimeInterval: 2.3)
-        write(frames: ALACFrame.framesPerPacket)
-        Thread.sleep(forTimeInterval: 0.05)
+        // Silence goes out until too little of the lead is left. Writing starts right after that, whilst the receiver
+        // still thinks about the anchor, and has the whole fresh lead for a machine that falls behind.
+        XCTAssertTrue(wait { group.latency.map { $0 < 1 } ?? false }, "the gap took nothing off the lead")
+        XCTAssertTrue(wait { group.latency.map { $0 > 1.5 } ?? false }, "no fresh timeline")
 
-        let answers = try answersWhilstWriting(for: 3)
+        let answers = try answersWhilstWriting(for: 2)
 
         XCTAssertGreaterThan(try XCTUnwrap(answers.map(\.latency).min()), AirPlayGroupSender.leastLead)
         for answer in answers { try assertHeard(answer) }
