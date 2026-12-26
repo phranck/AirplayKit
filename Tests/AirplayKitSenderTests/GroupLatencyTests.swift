@@ -110,9 +110,14 @@ final class GroupLatencyTests: XCTestCase {
 
     func testEveryAnswerDuringSteadyWritingIsWhenTheSampleIsHeard() throws {
         startPlaying()
+        let began = clockNow
+        var written = 0
         let answers = try (0..<100).map { _ in
             Thread.sleep(forTimeInterval: 0.01)
-            return try ask(afterWriting: 441)
+            // As much as the clock demands, because a busy machine sleeps longer and would starve the group.
+            let due = Int((clockNow - began) * Double(ALACFrame.sampleRate)) - written
+            written += due
+            return try ask(afterWriting: due)
         }
         for answer in answers { try assertHeard(answer) }
     }
