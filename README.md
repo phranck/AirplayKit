@@ -48,7 +48,7 @@ In a package of your own:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/phranck/AirplayKit.git", exact: "0.3.0"),
+    .package(url: "https://github.com/phranck/AirplayKit.git", exact: "0.4.0"),
 ],
 targets: [
     .target(name: "YourTarget", dependencies: ["AirplayKit"]),
