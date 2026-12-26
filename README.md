@@ -48,14 +48,14 @@ In a package of your own:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/phranck/AirplayKit.git", branch: "main"),
+    .package(url: "https://github.com/phranck/AirplayKit.git", exact: "0.3.0"),
 ],
 targets: [
     .target(name: "YourTarget", dependencies: ["AirplayKit"]),
 ]
 ```
 
-The renamed `AirplayKit` product is currently available from `main`; it does not yet have a version tag. Pin a release tag when one is published.
+Before 1.0 a minor version may change the interface, so pin the exact one. The [releases](https://github.com/phranck/AirplayKit/releases) say what each version brings.
 
 ### Linux
 
