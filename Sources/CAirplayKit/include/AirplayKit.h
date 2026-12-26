@@ -685,12 +685,18 @@ size_t pa_group_held_frames(PAGroup *group);
  @param group    The group.
  @param seconds  Where to write the seconds. Left alone where there is no answer.
  @return Whether there is an answer. There is none before enough audio was
-         written for it to start going out, for the moment before a fresh
+         written for it to start going out, at the start and after a discard, for
+         the moment before a fresh
          timeline starts, nor once the group has ended.
  */
 bool pa_group_get_latency(PAGroup *group, double *seconds);
 
-/** Discards frames still buffered for the group and returns their count. */
+/**
+ Discards frames still buffered for the group and returns their count.
+
+ As at the start, half a second of audio has to be written before it goes out
+ again. Until then the group sends silence and has no latency to tell.
+ */
 size_t pa_group_discard_held_audio(PAGroup *group);
 
 /** Reads one member's last known volume, from 0 to 1. */

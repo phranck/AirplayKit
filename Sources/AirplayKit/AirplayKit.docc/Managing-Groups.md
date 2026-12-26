@@ -20,7 +20,7 @@ Frames are interleaved signed 16 bit stereo PCM at 44100 Hz. All members receive
 
 To play on the computer itself at the same time, delay its output until the speakers play the same frame. ``AirPlayGroup/latency`` says how many seconds from now a frame written now is heard, from the shared timeline and everything still buffered. It is `nil` until half a second of audio has been written and starts to go out. It changes with what is buffered and when the group starts a fresh timeline, so read it again whilst playing. It holds as long as writing goes on without a gap that uses up what is buffered. When a longer gap leaves less than a quarter of a second before the next frame is heard, the group starts a fresh timeline about two seconds ahead, so the answer is never in the past. It is `nil` for the moment before that. It describes the time the receivers are told to play a frame, not a measurement of the sound in the room.
 
-When changing audio sources, ``AirPlayGroup/discardHeldAudio()`` drops frames still buffered for the old source. Audio already sent to receivers cannot be recalled.
+When changing audio sources, ``AirPlayGroup/discardHeldAudio()`` drops frames still buffered for the old source. The group then sends silence until half a second of the new source has been written, as at the start. Audio already sent to receivers cannot be recalled.
 
 ## Change membership
 

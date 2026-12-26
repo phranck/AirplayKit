@@ -176,7 +176,18 @@ package final class AirPlayGroupSender {
         return timeline.seconds(ofFrame: nextFrame) - now.baseSeconds
     }
 
-    package func discardHeldAudio() -> Int { ring.drain() / ALACFrame.channelCount }
+    /**
+     Throws away what has not gone out, and buffers anew before audio goes out again.
+
+     What follows usually takes a moment to come. Silence goes out at full speed
+     until then, so the timeline keeps its lead and the new audio has no holes.
+     */
+    package func discardHeldAudio() -> Int {
+        state.lock()
+        defer { state.unlock() }
+        priming = true
+        return ring.drain() / ALACFrame.channelCount
+    }
 
     package var groupID: String { timing.groupUUID }
 

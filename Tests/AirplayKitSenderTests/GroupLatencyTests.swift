@@ -106,6 +106,13 @@ final class GroupLatencyTests: XCTestCase {
         XCTAssertTrue(wait { group.latency != nil }, "never started")
     }
 
+    /// Starts and lets everything go out, up to the end of a packet.
+    private func startAndRunDry() {
+        startPlaying()
+        write(frames: ALACFrame.framesPerPacket - AirPlaySender.primeFrames % ALACFrame.framesPerPacket)
+        XCTAssertTrue(wait { group.heldFrames == 0 }, "never ran dry")
+    }
+
     func testThereIsNoAnswerUntilTheBufferedAudioGoesOut() {
         XCTAssertNil(group.latency)
         write(frames: AirPlaySender.primeFrames - 1)
@@ -128,8 +135,7 @@ final class GroupLatencyTests: XCTestCase {
     }
 
     func testTheAnswerIsRightWhenAudioArrivesJustBeforeSilenceWouldGoOut() throws {
-        startPlaying()
-        _ = group.discardHeldAudio()
+        startAndRunDry()
         let answers = try (0..<80).map { _ in
             // About as long as the group waits for audio before it sends silence.
             Thread.sleep(forTimeInterval: Double.random(in: 0.028...0.036))
@@ -145,10 +151,39 @@ final class GroupLatencyTests: XCTestCase {
         XCTAssertEqual(long.latency - short.latency, 1, accuracy: 0.02)
 
         _ = group.discardHeldAudio()
+        XCTAssertNil(group.latency)
+        startPlaying()
         let after = try ask(afterWriting: 441)
 
-        XCTAssertLessThan(after.latency, short.latency)
+        XCTAssertLessThan(after.latency, long.latency - 0.9)
         try assertHeard(after)
+    }
+
+    func testAudioAfterADiscardAndAPauseHasNoHolesAndTheSameLatency() throws {
+        startPlaying()
+        let before = try XCTUnwrap(group.latency)
+        _ = group.discardHeldAudio()
+        Thread.sleep(forTimeInterval: 1)
+
+        // A player hands over about this much at a time.
+        let packets = 10
+        let first = lastNumber + 1
+        let began = clockNow
+        for index in 0..<50 {
+            let due = began + Double(index * packets) * ALACFrame.packetDuration
+            Thread.sleep(forTimeInterval: max(0, due - clockNow))
+            for _ in 0..<packets { write(frames: ALACFrame.framesPerPacket) }
+        }
+        let last = lastNumber
+        XCTAssertEqual(try XCTUnwrap(group.latency), before, accuracy: 0.1)
+
+        XCTAssertTrue(wait { receiver.blocks.contains { $0.marks.contains { $0.value == last } } })
+        let frames = receiver.blocks.flatMap(\.marks).filter { $0.value >= first }.map(\.frame)
+        XCTAssertEqual(frames.count, 50 * packets)
+        for (one, next) in zip(frames, frames.dropFirst()) {
+            XCTAssertEqual(Int(next) - Int(one), ALACFrame.framesPerPacket)
+        }
+        XCTAssertEqual(receiver.requests("ANCHOR").count, 1)
     }
 
     func testTheAnswerIsRightAfterAnUnderrun() throws {
@@ -179,8 +214,7 @@ final class GroupLatencyTests: XCTestCase {
     func testAGapThatUsesUpTheLeadIsFollowedByAFreshTimeline() throws {
         closeGroup()
         try openGroup(anchorTakes: 0.6)
-        startPlaying()
-        _ = group.discardHeldAudio()
+        startAndRunDry()
         Thread.sleep(forTimeInterval: 2.3)
         write(frames: ALACFrame.framesPerPacket)
         Thread.sleep(forTimeInterval: 0.05)
@@ -207,8 +241,7 @@ final class GroupLatencyTests: XCTestCase {
     func testALongGapTakesNoMoreTimelinesThanItUsesUp() throws {
         closeGroup()
         try openGroup(anchorTakes: 0.6)
-        startPlaying()
-        _ = group.discardHeldAudio()
+        startAndRunDry()
         Thread.sleep(forTimeInterval: 6)
 
         // Silence goes out at a quarter of the speed, so a lead of 1.75 seconds lasts for more than two.

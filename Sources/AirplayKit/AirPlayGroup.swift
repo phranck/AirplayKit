@@ -89,11 +89,14 @@ public final class AirPlayGroup {
     /// It holds as long as writing goes on without a gap that uses up what is buffered.
     /// After a longer gap the group starts a fresh timeline, about two seconds ahead, so that nothing
     /// is sent too late to be heard. The answer is never in the past.
-    /// `nil` before enough audio was written for it to start going out, for the moment before a fresh
-    /// timeline starts, and once the group has ended.
+    /// `nil` before enough audio was written for it to start going out, at the start and after
+    /// ``discardHeldAudio()``, for the moment before a fresh timeline starts, and once the group has ended.
     public var latency: TimeInterval? { heldSender()?.latency }
 
     /// Discards audio not yet sent to group members, such as the end of a replaced programme.
+    ///
+    /// As at the start, half a second of audio has to be written before it goes out again. Until then
+    /// the group sends silence and ``latency`` is `nil`.
     @discardableResult
     public func discardHeldAudio() -> Int { heldSender()?.discardHeldAudio() ?? 0 }
 
