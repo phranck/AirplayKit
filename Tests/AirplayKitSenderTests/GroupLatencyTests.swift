@@ -124,14 +124,30 @@ final class GroupLatencyTests: XCTestCase {
     }
 
     func testEveryAnswerDuringSteadyWritingIsWhenTheSampleIsHeard() throws {
-        startPlaying()
-        // Every write ends with a packet. The rest of one would wait for the next write, which a busy machine delays.
-        write(frames: ALACFrame.framesPerPacket - AirPlaySender.primeFrames % ALACFrame.framesPerPacket)
-        let answers = try (0..<100).map { _ in
-            Thread.sleep(forTimeInterval: 0.01)
-            return try ask(afterWriting: ALACFrame.framesPerPacket)
+        // An answer holds as long as writing goes on without a gap that uses up what is buffered. Whether it
+        // did is read from the test's own clock alone, so a wrong answer cannot pass for a slow machine.
+        let mostBehind = Double(AirPlaySender.primeFrames) / Double(ALACFrame.sampleRate) / 2
+        var behind: [Double] = []
+        for attempt in 0..<5 {
+            if attempt > 0 {
+                closeGroup()
+                try openGroup()
+            }
+            startPlaying()
+            // Every write ends with a packet. The rest of one would wait for the next write.
+            write(frames: ALACFrame.framesPerPacket - AirPlaySender.primeFrames % ALACFrame.framesPerPacket)
+
+            let began = clockNow
+            let answers = try answersWhilstWriting(for: 1)
+            let late = answers.enumerated().map { index, answer in
+                answer.asked.upperBound - began - Double(index) * ALACFrame.packetDuration
+            }
+            behind.append(try XCTUnwrap(late.max()))
+            guard behind[attempt] < mostBehind else { continue }
+            for answer in answers { try assertHeard(answer) }
+            return
         }
-        for answer in answers { try assertHeard(answer) }
+        XCTFail("the machine never wrote steadily, but fell behind by \(behind) seconds")
     }
 
     func testTheAnswerIsRightWhenAudioArrivesJustBeforeSilenceWouldGoOut() throws {
@@ -208,7 +224,8 @@ final class GroupLatencyTests: XCTestCase {
         try assertHeard(try ask(afterWriting: 441))
     }
 
-    /// Writes whole packets as fast as they are played and asks after each.
+    /// Writes whole packets as fast as they are played and asks after each. A sleep that takes too long, by
+    /// 60 milliseconds each on the macOS runner, is made up for by the writes after it.
     private func answersWhilstWriting(for duration: TimeInterval) throws -> [Answer] {
         let began = clockNow
         return try (0..<Int(duration / ALACFrame.packetDuration)).map { index in
