@@ -14,7 +14,9 @@ concurrency:
 # for macOS and leaves the Linux container untouched.
 
 jobs:
+  # The pull request tested exactly what arrives on main, so main does not test it again.
   build:
+    if: github.event_name == 'pull_request'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
 

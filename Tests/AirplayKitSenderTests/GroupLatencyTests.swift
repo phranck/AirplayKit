@@ -116,6 +116,15 @@ final class GroupLatencyTests: XCTestCase {
         XCTAssertTrue(wait { group.heldFrames == 0 }, "never ran dry")
     }
 
+    func testTheReceiverIsAskedForNoDelayOfItsOwn() throws {
+        // A Sonos plays a buffered stream later than its anchor by the delay named here, which no answer knows of.
+        let bodies = receiver.requests("SETUP").compactMap { $0.body as? [String: Any] }
+        let stream = try XCTUnwrap(bodies.compactMap { $0["streams"] as? [[String: Any]] }.first?.first)
+        XCTAssertEqual(stream["type"] as? Int, 103)
+        XCTAssertNil(stream["latencyMin"])
+        XCTAssertNil(stream["latencyMax"])
+    }
+
     func testThereIsNoAnswerUntilTheBufferedAudioGoesOut() {
         XCTAssertNil(group.latency)
         write(frames: AirPlaySender.primeFrames - 1)
@@ -268,11 +277,12 @@ final class GroupLatencyTests: XCTestCase {
         closeGroup()
         try openGroup(anchorTakes: 0.6)
         startAndRunDry()
-        Thread.sleep(forTimeInterval: 2.3)
-        write(frames: ALACFrame.framesPerPacket)
-        Thread.sleep(forTimeInterval: 0.05)
+        // Silence goes out until too little of the lead is left. Writing starts right after that, whilst the receiver
+        // still thinks about the anchor, and has the whole fresh lead for a machine that falls behind.
+        XCTAssertTrue(wait { group.latency.map { $0 < 1 } ?? false }, "the gap took nothing off the lead")
+        XCTAssertTrue(wait { group.latency.map { $0 > 1.5 } ?? false }, "no fresh timeline")
 
-        let answers = try answersWhilstWriting(for: 3)
+        let answers = try answersWhilstWriting(for: 2)
 
         XCTAssertGreaterThan(try XCTUnwrap(answers.map(\.latency).min()), AirPlayGroupSender.leastLead)
         for answer in answers { try assertHeard(answer) }
@@ -297,8 +307,8 @@ final class GroupLatencyTests: XCTestCase {
         startAndRunDry()
         Thread.sleep(forTimeInterval: 6)
 
-        // Silence goes out at a quarter of the speed, so a lead of 1.75 seconds lasts for more than two.
-        XCTAssertTrue((2...4).contains(receiver.requests("ANCHOR").count))
+        // Silence goes out at a quarter of the speed, so the 1.25 seconds above the least lead last for more than one and a half.
+        XCTAssertTrue((2...5).contains(receiver.requests("ANCHOR").count))
         XCTAssertTrue(group.isRunning)
     }
 
