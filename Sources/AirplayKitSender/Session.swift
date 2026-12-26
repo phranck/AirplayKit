@@ -225,7 +225,7 @@ package struct Session {
             "shk": audioKey,
             "isMedia": true,
             "audioMode": "default",
-            "latencyMin": 11025,
+            "latencyMin": Self.leastLatency,
             "latencyMax": 88200,
             "supportsDynamicStreamID": false,
             // The numeric session identifier rather than a separate random
@@ -391,6 +391,9 @@ package struct Session {
 
         return UInt16(value)
     }
+
+    /// The shortest latency a receiver is told to expect, in frames. Both known senders name a quarter of a second.
+    static let leastLatency = 11025
 
     static let propertyListType = "application/x-apple-binary-plist"
 

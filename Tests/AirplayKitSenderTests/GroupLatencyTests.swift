@@ -31,15 +31,23 @@ final class GroupLatencyTests: XCTestCase {
     private var group: AirPlayGroupSender!
     private var lastNumber: Int16 = 0
 
-    override func setUpWithError() throws {
+    override func setUpWithError() throws { try openGroup() }
+
+    override func tearDown() { closeGroup() }
+
+    /// @param answerTime How long the receiver takes to accept an anchor.
+    private func openGroup(anchorTakes answerTime: TimeInterval = 0) throws {
         timingPeer = try SimulatedTimingPeer()
-        receiver = try SimulatedReceiver("speaker")
+        receiver = try SimulatedReceiver("speaker") { request in
+            if request == "ANCHOR" { Thread.sleep(forTimeInterval: answerTime) }
+            return 200
+        }
         let brisk = AirPlayGroupSender.Patience(minimum: 0.1, silent: 0.2, clock: 0.3, anchor: 1, retry: 0.05)
         group = try AirPlayGroupSender(receivers: [receiver.endpoint], senderName: "Test",
                                        ports: timingPeer.ports, patience: brisk)
     }
 
-    override func tearDown() {
+    private func closeGroup() {
         receiver.hangUp()
         group.close()
         timingPeer.close()
@@ -157,6 +165,55 @@ final class GroupLatencyTests: XCTestCase {
         try group.reanchor()
 
         try assertHeard(try ask(afterWriting: 441))
+    }
+
+    /// Writes whole packets as fast as they are played and asks after each.
+    private func answersWhilstWriting(for duration: TimeInterval) throws -> [Answer] {
+        let began = clockNow
+        return try (0..<Int(duration / ALACFrame.packetDuration)).map { index in
+            Thread.sleep(forTimeInterval: max(0, began + Double(index) * ALACFrame.packetDuration - clockNow))
+            return try ask(afterWriting: ALACFrame.framesPerPacket)
+        }
+    }
+
+    func testAGapThatUsesUpTheLeadIsFollowedByAFreshTimeline() throws {
+        closeGroup()
+        try openGroup(anchorTakes: 0.6)
+        startPlaying()
+        _ = group.discardHeldAudio()
+        Thread.sleep(forTimeInterval: 2.3)
+        write(frames: ALACFrame.framesPerPacket)
+        Thread.sleep(forTimeInterval: 0.05)
+
+        let answers = try answersWhilstWriting(for: 3)
+
+        XCTAssertGreaterThan(try XCTUnwrap(answers.map(\.latency).min()), AirPlayGroupSender.leastLead)
+        for answer in answers { try assertHeard(answer) }
+        XCTAssertEqual(receiver.requests("ANCHOR").count, 2)
+    }
+
+    func testAReceiverSlowerThanTheLeadGetsOneFreshTimelineAndNotOneAfterAnother() throws {
+        closeGroup()
+        try openGroup(anchorTakes: 2.2)
+        startPlaying()
+
+        let answers = try answersWhilstWriting(for: 5)
+
+        XCTAssertGreaterThan(try XCTUnwrap(answers.map(\.latency).min()), AirPlaySender.anchorLead)
+        XCTAssertEqual(receiver.requests("ANCHOR").count, 2)
+        for answer in answers.suffix(100) { try assertHeard(answer) }
+    }
+
+    func testALongGapTakesNoMoreTimelinesThanItUsesUp() throws {
+        closeGroup()
+        try openGroup(anchorTakes: 0.6)
+        startPlaying()
+        _ = group.discardHeldAudio()
+        Thread.sleep(forTimeInterval: 6)
+
+        // Silence goes out at a quarter of the speed, so a lead of 1.75 seconds lasts for more than two.
+        XCTAssertTrue((2...4).contains(receiver.requests("ANCHOR").count))
+        XCTAssertTrue(group.isRunning)
     }
 
     func testThereIsNoAnswerOnceTheGroupIsOver() {

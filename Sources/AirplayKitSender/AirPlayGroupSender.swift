@@ -47,6 +47,14 @@ package final class AirPlayGroupSender {
         var retry: TimeInterval = 0.5
     }
 
+    /**
+     The least time between now and the moment the next frame is heard.
+
+     It is the shortest latency a receiver is told to expect. A frame sent later
+     than this may come too late to be heard, so the group takes a fresh timeline.
+     */
+    static let leastLead = Double(Session.leastLatency) / Double(ALACFrame.sampleRate)
+
     private let patience: Patience
     private let heldLimit: Int
     private let timing: Session.Timing
@@ -73,10 +81,6 @@ package final class AirPlayGroupSender {
     /// Moves with every new timeline, so a join can tell that its anchor went stale.
     private var timelineRevision = 0
     private var nextFrame: UInt64 = 0
-
-    /// Frames the pump has read from the ring and not handed to the members yet.
-    /// They are in neither the ring nor ``nextFrame``.
-    private var framesInHand = 0
     private var running = true
     private var priming = true
     private var pump: Thread?
@@ -152,20 +156,24 @@ package final class AirPlayGroupSender {
     /**
      How many seconds from now a frame written now is heard.
 
-     What is in the ring and in the pump's hand goes out before that frame, so
-     its place on the timeline follows from them, and the clock says how far
-     away that place is.
+     What is in the ring goes out before that frame, so its place on the
+     timeline follows from it, and the clock says how far away that place is.
 
      @returns The seconds, or nil whilst silence goes out until enough audio is
-     buffered, and once the group is over.
+     buffered, whilst a fresh timeline is due, and once the group is over.
      */
     package var latency: TimeInterval? {
         state.lock()
         defer { state.unlock() }
-        guard running, !priming, let timeline, let reading = clock.reading() else { return nil }
-        let frame = nextFrame + UInt64(framesInHand + heldFrames)
+        guard running, !priming, let lead, lead >= Self.leastLead else { return nil }
+        return lead + Double(heldFrames) / Double(ALACFrame.sampleRate)
+    }
+
+    /// How many seconds from now the next frame is heard. Called with `state` held.
+    private var lead: TimeInterval? {
+        guard let timeline, let reading = clock.reading() else { return nil }
         let now = GroupTimeline(reading: reading, ahead: 0, sampleRate: ALACFrame.sampleRate)
-        return timeline.seconds(ofFrame: frame) - now.baseSeconds
+        return timeline.seconds(ofFrame: nextFrame) - now.baseSeconds
     }
 
     package func discardHeldAudio() -> Int { ring.drain() / ALACFrame.channelCount }
@@ -582,21 +590,23 @@ package final class AirPlayGroupSender {
         handler?(id, level)
     }
 
-    /// Whether enough audio was buffered once for it to go out, which it does from then on.
-    private func hasPrimed() -> Bool {
-        state.lock()
-        defer { state.unlock() }
-        if priming, heldFrames >= AirPlaySender.primeFrames { priming = false }
-        return !priming
-    }
+    /**
+     Reads the next packet, or fills it with silence where no audio comes in time.
 
-    /// Reads one packet and notes it as in hand in the same step, so that ``latency`` never misses it.
-    private func take(_ packet: inout [Int16]) -> Bool {
-        state.lock()
-        defer { state.unlock() }
-        guard ring.read(into: &packet) else { return false }
-        framesInHand = ALACFrame.framesPerPacket
-        return true
+     Called with `state` held, which it lets go only whilst it sleeps. So what it
+     read is handed over before anybody else sees that it left the ring.
+     */
+    private func fill(_ packet: inout [Int16]) {
+        if priming, heldFrames >= AirPlaySender.primeFrames { priming = false }
+        let until = ProcessInfo.processInfo.systemUptime + ALACFrame.packetDuration * 4
+        while !priming, running {
+            if ring.read(into: &packet) { return }
+            guard ProcessInfo.processInfo.systemUptime < until else { break }
+            state.unlock()
+            Thread.sleep(forTimeInterval: 0.001)
+            state.lock()
+        }
+        for index in packet.indices { packet[index] = 0 }
     }
 
     private func pumpLoop() {
@@ -605,55 +615,50 @@ package final class AirPlayGroupSender {
         var due = ProcessInfo.processInfo.systemUptime
 
         while isRunning {
-            var filled = false
-            let primed = hasPrimed()
-            if primed {
-                let until = ProcessInfo.processInfo.systemUptime + ALACFrame.packetDuration * 4
-                while !filled, isRunning, ProcessInfo.processInfo.systemUptime < until {
-                    filled = take(&packet)
-                    if !filled { Thread.sleep(forTimeInterval: 0.001) }
-                }
-            }
-            // Handed over under the lock, so that a receiver joining at this
-            // moment gets either this packet or the next one as its first.
             var lost: [(member: GroupMember, error: Error)] = []
             state.lock()
-            // Audio may have come since the last look, and silence before it would delay it by a packet.
-            if !filled, !(primed && ring.read(into: &packet)) {
-                for index in packet.indices { packet[index] = 0 }
-            }
-            for member in members {
-                do { try member.write(packet) }
-                catch { lost.append((member, error)) }
-            }
-            try? joiner?.write(packet)
-            nextFrame &+= UInt64(ALACFrame.framesPerPacket)
-            framesInHand = 0
-            state.unlock()
-            for (member, error) in lost { lose(member, because: "sending audio: \(error)") }
-
-            due += ALACFrame.packetDuration
-            let now = ProcessInfo.processInfo.systemUptime
-            if due > now {
-                Thread.sleep(forTimeInterval: due - now)
-            } else if now - due > AirPlaySender.anchorLead {
-                do { try reanchor() }
+            fill(&packet)
+            // Before the packet, so that none goes out too late to be heard. A slow
+            // receiver starts no second one, because the lead is counted from now
+            // and not from its answer.
+            if let lead, lead < Self.leastLead {
+                do { try takeFreshTimeline() }
                 catch {
+                    state.unlock()
                     recordFailure("group reanchor: \(error)")
                     close()
                     return
                 }
                 due = ProcessInfo.processInfo.systemUptime
             }
+            // Handed over under the lock, so that a receiver joining at this
+            // moment gets either this packet or the next one as its first.
+            for member in members {
+                do { try member.write(packet) }
+                catch { lost.append((member, error)) }
+            }
+            try? joiner?.write(packet)
+            nextFrame &+= UInt64(ALACFrame.framesPerPacket)
+            state.unlock()
+            for (member, error) in lost { lose(member, because: "sending audio: \(error)") }
+
+            due += ALACFrame.packetDuration
+            let now = ProcessInfo.processInfo.systemUptime
+            if due > now { Thread.sleep(forTimeInterval: due - now) }
         }
     }
 
     /// Puts the group on a fresh timeline from the next frame on. Each member's
     /// own writer sends the anchor, so none of them waits for another.
     func reanchor() throws {
-        guard let reading = clock.reading() else { throw SenderFailure.receiverAnnouncedNoClock }
         state.lock()
         defer { state.unlock() }
+        try takeFreshTimeline()
+    }
+
+    /// Does what ``reanchor()`` says. Called with `state` held, and sends nothing itself.
+    private func takeFreshTimeline() throws {
+        guard let reading = clock.reading() else { throw SenderFailure.receiverAnnouncedNoClock }
         let now = GroupTimeline(reading: reading, ahead: AirPlaySender.anchorLead,
                                 sampleRate: ALACFrame.sampleRate)
         let mapping = GroupTimeline(baseSeconds: now.baseSeconds

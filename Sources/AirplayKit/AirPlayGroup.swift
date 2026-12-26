@@ -87,7 +87,10 @@ public final class AirPlayGroup {
     ///
     /// It takes in everything the group buffers and changes with it, so ask again whilst playing.
     /// It holds as long as writing goes on without a gap that uses up what is buffered.
-    /// `nil` before enough audio was written for it to start going out, and once the group has ended.
+    /// After a longer gap the group starts a fresh timeline, about two seconds ahead, so that nothing
+    /// is sent too late to be heard. The answer is never in the past.
+    /// `nil` before enough audio was written for it to start going out, for the moment before a fresh
+    /// timeline starts, and once the group has ended.
     public var latency: TimeInterval? { heldSender()?.latency }
 
     /// Discards audio not yet sent to group members, such as the end of a replaced programme.
