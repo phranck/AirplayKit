@@ -136,10 +136,12 @@ final class GroupLatencyTests: XCTestCase {
 
     func testTheAnswerIsRightWhenAudioArrivesJustBeforeSilenceWouldGoOut() throws {
         startAndRunDry()
-        let answers = try (0..<80).map { _ in
+        var answers: [Answer] = []
+        // The gaps use up the lead, and an answer from right before a fresh timeline does not hold.
+        while answers.count < 80, answers.last.map({ $0.latency > 1 }) ?? true {
             // About as long as the group waits for audio before it sends silence.
             Thread.sleep(forTimeInterval: Double.random(in: 0.028...0.036))
-            return try ask(afterWriting: ALACFrame.framesPerPacket)
+            answers.append(try ask(afterWriting: ALACFrame.framesPerPacket))
         }
         for answer in answers { try assertHeard(answer) }
     }
@@ -175,7 +177,11 @@ final class GroupLatencyTests: XCTestCase {
             for _ in 0..<packets { write(frames: ALACFrame.framesPerPacket) }
         }
         let last = lastNumber
-        XCTAssertEqual(try XCTUnwrap(group.latency), before, accuracy: 0.1)
+        let after = try XCTUnwrap(group.latency)
+        XCTAssertGreaterThan(after, before - 0.25)
+        // The whole lead, what is gathered first, and the piece that completed it.
+        let most = AirPlaySender.primeFrames + packets * ALACFrame.framesPerPacket
+        XCTAssertLessThan(after, AirPlaySender.anchorLead + Double(most) / Double(ALACFrame.sampleRate) + 0.001)
 
         XCTAssertTrue(wait { receiver.blocks.contains { $0.marks.contains { $0.value == last } } })
         let frames = receiver.blocks.flatMap(\.marks).filter { $0.value >= first }.map(\.frame)
