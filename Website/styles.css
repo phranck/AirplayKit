@@ -51,6 +51,15 @@
     font-display: swap;
 }
 
+/* The wordmark's face, cut down to the letters it can need. */
+@font-face {
+    font-family: "Gugi";
+    src: url("fonts/Gugi-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
 :root {
     color-scheme: light dark;
 
@@ -73,6 +82,7 @@
     --font-sans: "Barlow", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, -apple-system, sans-serif;
     --font-mono: "Fira Code Nerd Font", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-wordmark: "Gugi", "Barlow", ui-sans-serif, sans-serif;
 
     /* Barlow sets narrow and small for its size, so the whole scale stands a
        step higher than a system face would want. */
@@ -82,6 +92,7 @@
     --type-body: 1.125rem;
     --type-small: 0.95rem;
     --type-code: 0.95rem;
+    --type-wordmark: 1.4rem;
 
     --leading-tight: 1.06;
     --leading-body: 1.62;
@@ -122,13 +133,34 @@
        capitals 0.7em above the baseline. */
     --icon-lift: calc((var(--icon-size) - 0.7em) / 2);
 
+    /* ---- The app icon beside the wordmark ---- */
+    --app-icon: url("images/icon-light.png");
+    --app-icon-size: calc(var(--step) * 5);
+
+    /* Gugi puts the middle of its capitals this far above the middle of its
+       line, so the name drops by it to stand centered on the icon. */
+    --wordmark-drop: 0.052em;
+
     /* ---- Motion ---- */
     --duration: 220ms;
     --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+/* light-dark() answers with colors only, so the picture is chosen here, by the
+   system first and by the switch after it. */
+@media (prefers-color-scheme: dark) {
+    :root { --app-icon: url("images/icon-dark.png"); }
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --app-icon: url("images/icon-light.png");
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --app-icon: url("images/icon-dark.png");
+}
 
 @media (prefers-reduced-motion: reduce) {
     :root { --duration: 1ms; }
@@ -256,15 +288,26 @@ code {
 }
 
 .wordmark {
+    display: inline-flex;
     flex: none;
-    padding-block: calc(var(--step) * 1.6);
-    font-family: var(--font-mono);
-    font-size: var(--type-small);
-    letter-spacing: var(--tracking-wide);
-    text-transform: uppercase;
+    align-items: center;
+    gap: var(--gap-tight);
+    padding-block: calc(var(--step) * 0.5);
+    font-family: var(--font-wordmark);
+    font-size: var(--type-wordmark);
+    line-height: 1;
     color: var(--ink);
     text-decoration: none;
 }
+
+.wordmark::before {
+    content: "";
+    width: var(--app-icon-size);
+    height: var(--app-icon-size);
+    background: var(--app-icon) center / contain no-repeat;
+}
+
+.wordmark span { transform: translateY(var(--wordmark-drop)); }
 
 .wordmark b {
     font-weight: inherit;
@@ -317,8 +360,6 @@ code {
     .masthead-row { gap: var(--gap-tight); }
 
     .theme-toggle { margin-left: auto; }
-
-    .wordmark { letter-spacing: 0.06em; }
 }
 
 /* -------------------------------------------------------- theme toggle --- */

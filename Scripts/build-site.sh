@@ -82,6 +82,10 @@ documentationPath="/docs/documentation/$(echo "$moduleName" | tr '[:upper:]' '[:
 cp Website/docs-theme/fonts.css "$siteDirectory/docs/airplaykit-fonts.css"
 python3 Scripts/inject-stylesheet.py "$siteDirectory/docs" /docs/airplaykit-fonts.css
 
+# DocC writes its own icon under these two names, and every page of the reference
+# links to them. The site's icon takes their place.
+cp Website/favicon.ico Website/favicon.svg "$siteDirectory/docs/"
+
 cat > "$siteDirectory/docs/index.html" <<HTML
 <!doctype html>
 <html lang="en">
