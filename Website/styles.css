@@ -1,8 +1,7 @@
 /*
  *  styles.css
  *  Every value in this file is a token, and everything that can be derived is
- *  derived. The two themes are one declaration each, because light-dark() holds
- *  both answers in the same place and color-scheme decides which one is read.
+ *  derived. The page is dark, whatever the system prefers.
  *
  *  Copyright © 2026 LAYERED. All rights reserved.
  */
@@ -51,8 +50,17 @@
     font-display: swap;
 }
 
+/* The wordmark's face, cut down to the letters it can need. */
+@font-face {
+    font-family: "Gugi";
+    src: url("fonts/Gugi-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
 :root {
-    color-scheme: light dark;
+    color-scheme: dark;
 
     /* ---- Measure and rhythm ---- */
     --page-width: 72rem;
@@ -73,6 +81,7 @@
     --font-sans: "Barlow", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, -apple-system, sans-serif;
     --font-mono: "Fira Code Nerd Font", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-wordmark: "Gugi", "Barlow", ui-sans-serif, sans-serif;
 
     /* Barlow sets narrow and small for its size, so the whole scale stands a
        step higher than a system face would want. */
@@ -82,6 +91,7 @@
     --type-body: 1.125rem;
     --type-small: 0.95rem;
     --type-code: 0.95rem;
+    --type-wordmark: 2.1rem;
 
     --leading-tight: 1.06;
     --leading-body: 1.62;
@@ -89,24 +99,24 @@
     --tracking-wide: 0.16em;
 
     /* ---- Colour ---- */
-    --paper: light-dark(#f7f4ef, #0d1012);
-    --paper-raised: light-dark(#fffdfa, #14191c);
-    --ink: light-dark(#14181b, #eef1f3);
-    --ink-soft: light-dark(#5b6469, #97a3a9);
-    --ink-faint: light-dark(#8b9499, #66727a);
-    --line: light-dark(#ded7cc, #232b30);
-    --line-strong: light-dark(#c5bcae, #333e45);
+    --paper: #0d1012;
+    --paper-raised: #14191c;
+    --ink: #eef1f3;
+    --ink-soft: #97a3a9;
+    --ink-faint: #66727a;
+    --line: #232b30;
+    --line-strong: #333e45;
 
     /* The accent is a level meter, not a brand gradient. It marks the signal
        and the links, and it appears nowhere else. */
-    --signal: light-dark(#b4531a, #ffa053);
-    --signal-quiet: light-dark(#f0e2d5, #2a1d13);
+    --signal: #ffa053;
+    --signal-quiet: #2a1d13;
 
     /* ---- Code colours, one per token class ---- */
-    --code-keyword: light-dark(#9a2c6c, #ff9ecb);
-    --code-type: light-dark(#1d5e8c, #7fc4f0);
-    --code-string: light-dark(#3f6b2a, #9ed17a);
-    --code-number: light-dark(#8a4b12, #f0b878);
+    --code-keyword: #ff9ecb;
+    --code-type: #7fc4f0;
+    --code-string: #9ed17a;
+    --code-number: #f0b878;
     --code-comment: var(--ink-faint);
 
     /* How large a station on the signal line is drawn. The pulse takes the same
@@ -122,13 +132,17 @@
        capitals 0.7em above the baseline. */
     --icon-lift: calc((var(--icon-size) - 0.7em) / 2);
 
+    /* ---- The app icon beside the wordmark ---- */
+    --app-icon-height: calc(var(--step) * 7);
+
+    /* Gugi puts the middle of its capitals this far above the middle of its
+       line, so the name drops by it to stand centered on the icon. */
+    --wordmark-drop: 0.052em;
+
     /* ---- Motion ---- */
     --duration: 220ms;
     --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 }
-
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
 
 @media (prefers-reduced-motion: reduce) {
     :root { --duration: 1ms; }
@@ -143,7 +157,6 @@
         --card-inner-radius: max(calc(var(--card-radius) - var(--card-padding)), 0px);
         --card-text-inset: calc(var(--card-radius) / 2);
     }
-
 }
 
 /* ---------------------------------------------------------------- base --- */
@@ -251,20 +264,28 @@ code {
     gap: var(--gap);
 
     /* Flex items hold their content width by default, which is how a row of
-       links pushes the switch off the edge rather than giving way. */
+       links runs off the edge rather than giving way. */
     min-width: 0;
 }
 
 .wordmark {
+    display: inline-flex;
     flex: none;
-    padding-block: calc(var(--step) * 1.6);
-    font-family: var(--font-mono);
-    font-size: var(--type-small);
-    letter-spacing: var(--tracking-wide);
-    text-transform: uppercase;
+    align-items: center;
+    gap: var(--gap-tight);
+    font-family: var(--font-wordmark);
+    font-size: var(--type-wordmark);
+    line-height: 1;
     color: var(--ink);
     text-decoration: none;
 }
+
+.wordmark img {
+    width: auto;
+    height: var(--app-icon-height);
+}
+
+.wordmark span { transform: translateY(var(--wordmark-drop)); }
 
 .wordmark b {
     font-weight: inherit;
@@ -298,8 +319,7 @@ code {
 
 /* The row gives up its parts in the order they can be done without. The links
    into the page go first, because the page is right there to scroll. Then the
-   source, which the reference links to anyway. The reference and the switch are
-   what is left, and they fit on the narrowest screen there is. */
+   source, which the reference links to anyway. The reference is what is left. */
 @media (max-width: 64rem) {
     .masthead-links a[href^="#"] { display: none; }
 }
@@ -308,81 +328,10 @@ code {
     .masthead-links a[href^="http"] { display: none; }
 }
 
-/* On a phone the row is the wordmark and the switch. The reference is the first
-   thing the page itself offers, a screen below, so a link to it in a row that
-   does not fit is not worth what it costs. */
+/* On a phone the row is the wordmark. The reference is the first thing the page
+   itself offers, a screen below, so the row does without a link to it. */
 @media (max-width: 30rem) {
     .masthead-links { display: none; }
-
-    .masthead-row { gap: var(--gap-tight); }
-
-    .theme-toggle { margin-left: auto; }
-
-    .wordmark { letter-spacing: 0.06em; }
-}
-
-/* -------------------------------------------------------- theme toggle --- */
-
-.theme-toggle {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--gap-tight);
-    min-height: calc(var(--step) * 5.5);
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: var(--type-small);
-    cursor: pointer;
-}
-
-.theme-toggle:hover { color: var(--ink); }
-
-/* The sun and the moon say which way the switch goes, and the one in force
-   takes the accent so the state is not colour alone. */
-.theme-toggle .icon {
-    transform: none;
-    color: var(--ink-faint);
-    transition: color var(--duration) var(--ease);
-}
-
-.theme-toggle[aria-pressed="false"] .theme-toggle-sun,
-.theme-toggle[aria-pressed="true"] .theme-toggle-moon { color: var(--signal); }
-
-.theme-toggle-track {
-    position: relative;
-    width: calc(var(--step) * 5.5);
-    height: calc(var(--step) * 3);
-    border: 1px solid var(--line-strong);
-    border-radius: calc(var(--step) * 1.5);
-    background: var(--paper-raised);
-    transition: border-color var(--duration) var(--ease),
-                background-color var(--duration) var(--ease);
-}
-
-.theme-toggle-knob {
-    position: absolute;
-    top: 50%;
-    left: calc(var(--step) * 0.4);
-    width: calc(var(--step) * 1.8);
-    height: calc(var(--step) * 1.8);
-    border-radius: 50%;
-    background: var(--ink-soft);
-    transform: translateY(-50%);
-    transition: transform var(--duration) var(--ease),
-                background-color var(--duration) var(--ease);
-}
-
-.theme-toggle[aria-pressed="true"] .theme-toggle-track {
-    border-color: var(--signal);
-    background: var(--signal-quiet);
-}
-
-.theme-toggle[aria-pressed="true"] .theme-toggle-knob {
-    background: var(--signal);
-    transform: translate(calc(var(--step) * 2.5), -50%);
 }
 
 /* ------------------------------------------------------------- layout --- */
