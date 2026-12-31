@@ -82,6 +82,9 @@ documentationPath="/docs/documentation/$(echo "$moduleName" | tr '[:upper:]' '[:
 cp Website/docs-theme/fonts.css "$siteDirectory/docs/airplaykit-fonts.css"
 python3 Scripts/dress-reference.py "$siteDirectory/docs" /docs/airplaykit-fonts.css
 
+# Every page says in its own HTML what it is about, and the sitemap lists them.
+python3 Scripts/describe-reference.py "$siteDirectory" "https://$(tr -d '[:space:]' < Website/CNAME)"
+
 # DocC writes its own icon under this name, and every page of the reference
 # links to it. The site's icon takes its place.
 cp Website/favicon.ico "$siteDirectory/docs/"
