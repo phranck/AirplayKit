@@ -6,6 +6,8 @@
 [![Documentation](https://img.shields.io/badge/Reference-DocC-43a047?style=flat&labelColor=1c1c1c)](https://airplaykit.layered.work/docs/)
 [![License](https://img.shields.io/github/license/phranck/AirplayKit?style=flat&label=License&labelColor=1c1c1c&color=1e88e5)](https://layered.mit-license.org)
 
+<img src=".github/images/readme-banner.png" alt="The AirplayKit icon, a speaker plate hovering over a yellow and an orange plate, beside the name AirplayKit" width="860">
+
 </div>
 
 # AirplayKit
